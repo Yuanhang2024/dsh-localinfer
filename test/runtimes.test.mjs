@@ -64,7 +64,7 @@ test('portable runtime PATH discovery returns native filenames without executing
       dirname(next.path), firstDirectory].join(delimiter) }
     const manager = new RuntimeManager({ store: f.store })
     assert.deepEqual(await manager.discoverOnPath({ env, home: f.dir }), [first, next].map(entry => ({
-      path: entry.path, realPath: realpathSync(entry.path), source: 'path', runtimeId: null,
+      path: entry.path, realPath: realpathSync.native(entry.path), source: 'path', runtimeId: null,
     })))
     assert.deepEqual(manager.records(), [])
     assert.deepEqual(first.calls(), [])
@@ -85,7 +85,7 @@ test('portable runtime discovery includes Homebrew and WinGet links after PATH',
     const macCandidates = await mac.discoverOnPath({ env, home: f.dir })
     assert.deepEqual(macCandidates.slice(0, 2).map(row => [row.path, row.source]), [[terminal.path, 'path'], [brew.path, 'homebrew']])
     const deduplicated = await mac.discoverOnPath({ env: { ...env, PATH: dirname(brew.path) }, home: f.dir })
-    assert.deepEqual(deduplicated.filter(row => row.realPath === realpathSync(brew.path)).map(row => row.source), ['path'])
+    assert.deepEqual(deduplicated.filter(row => row.realPath === realpathSync.native(brew.path)).map(row => row.source), ['path'])
 
     const user = executable(f.dir, { layout: 'LocalAppData/Microsoft/WinGet/Links/llama-server.exe' })
     const machine = executable(f.dir, { layout: 'Program Files/WinGet/Links/llama-server.exe' })
@@ -114,8 +114,8 @@ test('portable runtime library paths use the platform loader variable and preser
     }
     const mac = new RuntimeManager({ store: f.store, hostPlatform: 'darwin' })
     const darwin = mac.resolveInspected(record, { env: { DYLD_LIBRARY_PATH: '/fixture/model/lib' } })
-    assert.deepEqual(darwin.env.DYLD_LIBRARY_PATH.split(':').slice(0, darwin.resolvedLibDirs.length + 2),
-      [...darwin.resolvedLibDirs, '/fixture/model/lib', '/fixture/runtime/lib'])
+    const dyldPrefix = [...darwin.resolvedLibDirs, '/fixture/model/lib', '/fixture/runtime/lib'].join(':')
+    assert.ok(darwin.env.DYLD_LIBRARY_PATH === dyldPrefix || darwin.env.DYLD_LIBRARY_PATH.startsWith(dyldPrefix + ':'))
     assert.equal(darwin.env.LD_LIBRARY_PATH, undefined)
 
     const windows = new RuntimeManager({ store: f.store, hostPlatform: 'win32' })

@@ -96,7 +96,7 @@ for (const [target, arch, suffix, sha256] of [
     })
     try {
       const catalog = await setup.catalog()
-      assert.equal(catalog.hardware.tools.curl, realpathSync(tool))
+      assert.equal(catalog.hardware.tools.curl, realpathSync.native(tool))
       const candidates = catalog.backends.find(row => row.id === 'llamacpp').options.filter(row => row.method === 'install' && row.source === 'official')
       assert.equal(candidates.length, 1)
       assert.equal(candidates[0].available, true)
