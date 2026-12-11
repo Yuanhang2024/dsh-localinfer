@@ -1,0 +1,4 @@
+- insert:
+    - id: localinfer-studio
+      name: dsh-localinfer
+      config: {}

@@ -1,0 +1,21 @@
+# 源码来源
+
+LocalInfer 的安装包包含 DSH 插件代码、Web 客户端和命令行参数表。DSH 提供宿主依赖。引擎通过相应的上游项目、发行包或用户指定的本机构建取得。模型文件由用户按各自的模型许可准备。
+
+## 随包参数表
+
+随包参数表记录历史 CLI 的参数名及 LocalInfer 用于界面和输入验证的类型、分组、枚举和数值范围。常用参数的中文说明由 LocalInfer 维护。高级项可按参数名或分组查找，具体用法以所选运行时的 `--help` 为准。
+
+| 参数表 | 参数名来源 | 条目数 | 历史帮助捕获 SHA-256 |
+| --- | --- | ---: | --- |
+| [Ninfer](lib/schema.json) | Linux ARM64 `ninfer-serve`，构建标识 `snapshot-c0b6e32-gb10-cuda13.0` | 161 | `fb61a105a173d1c906b3efe23c3268e87f1339fbe5b30ea098ab8641a3fb0615` |
+| [llama.cpp](lib/llama-schema.json) | LM Studio ARM64 CUDA 13 后端 2.64.0，`llama-server` 自报 `0.7.0-dev`、提交 `36e36e6` | 335 | `75c21546e3d0eed1329ea7b51d5ce9ce4a2e27bfc738577bd84cec8db8a4ce33` |
+
+历史帮助捕获用于追溯参数名，原帮助文本已从随包参数表移除。
+
+## 上游出处与授权
+
+- Ninfer 来自 Neroued 项目。参数表采用包含 KVMem 集成的移植构建，Ninfer 源码快照包含 Apache License 2.0。该构建的记录引用了 `ninfer-all` 的基础提交 `8319e8f512477d0cfdef89e16c17c1ba9f9bc7b3`。 [Ninfer 上游](https://github.com/Neroued/ninfer) · [ninfer-all 基础提交](https://github.com/iamwavecut/ninfer-all/tree/8319e8f512477d0cfdef89e16c17c1ba9f9bc7b3)
+- llama.cpp 基础上游采用 MIT 许可，版权归 ggml 作者。LM Studio 的发行记录将后端 2.64.0 对应到 llama.cpp `b11840`。该发行构建相对上游的改动所适用的条款仍待核实。 [llama.cpp b11840](https://github.com/ggml-org/llama.cpp/tree/b11840) · [LM Studio](https://lmstudio.ai/)
+
+LocalInfer 插件自身的源码采用 MIT 许可证。引擎、模型和上游材料各自适用其发行条款。[MIT 许可证](LICENSE)

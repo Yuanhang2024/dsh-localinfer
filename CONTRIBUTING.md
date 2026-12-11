@@ -1,0 +1,50 @@
+# 贡献指南
+
+在插件目录中使用 Linux、Node.js 24 和 npm。核心测试使用临时目录、CPU 测试程序和 IPv6 环回地址。构建测试还需要 Python 3（含 `venv` 和 `ensurepip`）、CMake、Ninja、C/C++ 编译器、tar、libseccomp 和 OpenSSH。
+
+```sh
+npm test
+npm run check:package
+```
+
+核心测试直接运行源码，所需 JavaScript 模块均在仓库内。可以通过 Node 测试参数缩小范围，例如 `npm test -- --test-name-pattern=inventory`。`npm run test:portable` 使用 Node.js 和环回连接验证空工作区、IPv4 单栈情况下的启动及兼容端点流式生成。测试也使用合成权重和 Node.js 测试引擎，验证本机子进程启动、流式响应、认证和停止后的端口释放。对外 HTTPS 验收使用 Node.js 生成的短期环回证书，测试客户端在单次连接中信任该证书，并核对发布密钥、模型查询和监听器关闭。
+
+在源码目录运行 `npm run --silent pack:release -- <已有输出目录>` 可离线生成 `.tgz`，并在标准输出返回包含文件名、字节数与 SHA‑256 的 JSON。打包时会统一归档中文本文件的权限。CI 使用同一版本的 Node.js 和 npm 从两份源码分别打包，核对它们的 SHA‑256。Linux、macOS 和 Windows 作业用 `npm run test:portable-package -- <包路径> <SHA-256>` 校验并离线安装选定的一份归档，再用已安装的插件文件运行上述连接和进程测试。
+
+使用 `npm run test:host` 验证 DSH 原生模型供应商、子代理权限和试运行。验收命令会查找 Linux 的 `/opt`、macOS 的 `Applications`，以及 Windows 的用户程序目录和 `Program Files` 中的 DSH 桌面版。自定义安装可用 `DSH_TEST_ELECTRON` 指定桌面可执行文件的绝对路径，脚本会从同一安装定位运行时。单独准备的运行时可用 `DSH_TEST_RUNTIME_ROOT` 指定。验收会在需要时使用宿主的 Node 模式。
+
+使用 `npm run test:install` 验证发行包。命令通过本地 DSH 桌面 CLI 离线安装到临时 profile，默认使用环回地址上的 OpenAI 兼容服务夹具。测试检查服务发现、模型登记、流式生成和连接关闭，也验证关闭连接后上游仍可用。默认的服务夹具验收还会通过 DSH 管理接口启动 HTTPS，切换已发布的模型，用原地址和密钥调用第二个模型，再确认监听端口关闭。该路径只需要 DSH 和 Node.js。可用 `npm run test:install -- <包的绝对路径> <SHA-256>` 验证已有归档，测试回执会记录归档 SHA‑256。使用 `DSH_TEST_ELECTRON` 和 `DSH_TEST_RUNTIME_ROOT` 可指定桌面安装位置。
+
+要验证已有的 llama.cpp 和 GGUF，可使用下面的绝对路径。测试使用导入界面的「CPU 起步」配置，并检查生成的启动参数。运行时支持设置上下文时，会采用模型原生上限与 4096 token 中较小的值。需要动态库目录时，设置 `LOCALINFER_SMOKE_LD_LIBRARY_PATH`。
+
+```sh
+LOCALINFER_SMOKE_ENGINE=/absolute/path/to/llama-server \
+LOCALINFER_SMOKE_MODEL=/absolute/path/to/model.gguf \
+npm run test:install
+```
+
+要验证从官方归档安装引擎的流程，可将引擎归档放在一个目录中并设置 `LOCALINFER_SMOKE_ARCHIVE_DIR`。验收会在临时 DSH profile 通过管理接口校验归档、安装并登记运行时，再导入 GGUF 发起 CPU 流式推理。回执同时记录插件包与引擎归档的 SHA‑256。将示例中的路径换成实际路径，将 `PLUGIN_SHA256` 换成插件打包命令输出的哈希。
+
+```sh
+LOCALINFER_SMOKE_ARCHIVE_DIR=/absolute/path/to/engine-archives \
+LOCALINFER_SMOKE_MODEL=/absolute/path/to/model.gguf \
+npm run test:install -- /absolute/path/to/dsh-localinfer-0.6.0.tgz PLUGIN_SHA256
+```
+
+原生 GGUF 验收还会发布当前模型，使用独立的 HTTPS 密钥请求流式补全，并核对发布停止后引擎仍在运行。发布默认使用环回地址和系统分配的端口。要验证本机网卡绑定，可在隔离网络中将 `LOCALINFER_SMOKE_PUBLISH_HOST` 设为已分配给测试网卡的 IPv6 或 IPv4 地址。测试会为该地址生成短期证书，客户端仅在本次连接中信任它。
+
+外部部署控制器的回归通过 `npm run test:deployment` 运行。将 `LOCALINFER_DEPLOYMENT_ROOT` 指向包含 `mia_serving_control.py` 的控制器目录。
+
+提交变更前，验证一份清洁的源码副本。以下命令会创建新的导出目录。
+
+```sh
+export_parent=$(mktemp -d)
+npm run export:source -- "$export_parent/localinfer"
+cd "$export_parent/localinfer"
+npm test
+npm run check:package
+```
+
+GitHub Actions 使用相同的导出和检查命令。源码导出收录运行库、贡献文档、测试夹具与 CI 配置。本机截图、浏览器配置和机器验收产物存放在导出范围之外。
+
+维护参数表时，可用所选运行时的 `--help` 核对参数名和能力，再用 LocalInfer 自己的简短说明描述配置用途。高级选项可以只保留参数名和分组。 [参数来源](PROVENANCE.md)

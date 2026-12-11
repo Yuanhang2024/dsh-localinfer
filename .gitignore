@@ -1,0 +1,15 @@
+/node_modules/
+/coverage/
+/.release/
+/test/artifacts/
+*.tgz
+*.tap
+*.log
+*.sqlite*
+*.gguf
+*.safetensors
+*.ninfer
+*.basalt
+.env
+.env.*
+.DS_Store

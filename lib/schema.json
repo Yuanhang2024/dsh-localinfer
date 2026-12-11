@@ -1,0 +1,1215 @@
+[
+  {
+    "key": "kvmem-budget",
+    "type": "number",
+    "label": "历史检索预算 B",
+    "description": "启用 KVMem 时，B 至少为 128 token，按 64 对齐。B 和 R 共同占用设备端 KV 池。",
+    "group": "模型与上下文",
+    "min": 64,
+    "max": 4194304,
+    "step": 64
+  },
+  {
+    "key": "kvmem-lrfu",
+    "type": "boolean",
+    "label": "ActKV LRFU 检索策略",
+    "description": "长对话反复回查早期内容时，可开启历史排序，对照检查召回效果。",
+    "group": "模型与上下文",
+    "default": false
+  },
+  {
+    "key": "kvmem-lrfu-lambda",
+    "type": "number",
+    "label": "LRFU 历史衰减",
+    "description": "启用 LRFU 后，可调低此值让较早的命中记录更快失去权重。",
+    "group": "模型与上下文",
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+  },
+  {
+    "key": "kvmem-lrfu-top-frac",
+    "type": "number",
+    "label": "LRFU 命中比例",
+    "group": "模型与上下文",
+    "min": 0.01,
+    "max": 1,
+    "step": 0.01
+  },
+  {
+    "key": "kvmem-score-agg",
+    "type": "string",
+    "label": "GQA 评分聚合",
+    "group": "模型与上下文",
+    "choices": [
+      "mean",
+      "max"
+    ]
+  },
+  {
+    "key": "kvmem-gen-reserve",
+    "type": "number",
+    "label": "生成工作区 R",
+    "description": "给后续生成预留设备端空间，按 64 token 对齐。预填分块不可超过 R。",
+    "group": "模型与上下文",
+    "min": 64,
+    "max": 4194304,
+    "step": 64
+  },
+  {
+    "key": "kvmem-host-mib",
+    "type": "number",
+    "label": "主机 KV 预算（MiB）",
+    "description": "按 MiB 分配给 KVMem 的主机 KV 空间。启用 KVMem 时填正数。",
+    "group": "模型与上下文",
+    "min": 0,
+    "max": 131072,
+    "step": 64
+  },
+  {
+    "key": "kvmem-sink-tokens",
+    "type": "number",
+    "label": "常驻前缀 Token",
+    "description": "开头的常驻页计入 B。提高此项会留下较少的历史检索空间。",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "kvmem-recent-tokens",
+    "type": "number",
+    "label": "常驻最近 Token",
+    "description": "至少保留 64 token。最近页和开头常驻页合计不能超过 B。",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "kvmem-sessions",
+    "type": "number",
+    "label": "保留历史会话数",
+    "description": "交替使用多段对话时可保留更多会话。它们共享主机 KV 预算。",
+    "group": "模型与上下文",
+    "min": 1,
+    "max": 16,
+    "step": 1
+  },
+  {
+    "key": "kvmem-disk-path",
+    "type": "string",
+    "label": "KV 磁盘目录",
+    "description": "为 KV 溢写选择有足够空间的可写目录，并同时填写磁盘预算。",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "kvmem-disk-mib",
+    "type": "number",
+    "label": "磁盘 KV 预算（MiB）",
+    "description": "按 MiB 规划溢写空间，与目录一起启用。设置前核对磁盘剩余容量。",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "kvmem-verify-transfers",
+    "type": "boolean",
+    "label": "kvmem-verify-transfers",
+    "group": "模型与上下文",
+    "default": false
+  },
+  {
+    "key": "max-context",
+    "type": "number",
+    "label": "上下文上限",
+    "description": "提示和生成共同占用每路的 token 额度。启用 KVMem 时，此值至少应容纳 B + R。",
+    "group": "模型与上下文",
+    "min": 128,
+    "max": 4194304,
+    "step": 128
+  },
+  {
+    "key": "max-concurrency",
+    "type": "number",
+    "label": "并发请求",
+    "description": "单会话可设为 1。提高并发前，确认设备端 KV 和工作区能容纳多路请求。",
+    "group": "模型与上下文",
+    "min": 1,
+    "max": 8,
+    "step": 1
+  },
+  {
+    "key": "prefill-chunk",
+    "type": "number",
+    "label": "预填分块",
+    "description": "以 128 token 为步长。显存紧张时可缩小分块，使用 KVMem 时还需检查 R。",
+    "group": "模型与上下文",
+    "min": 128,
+    "max": 65536,
+    "step": 128
+  },
+  {
+    "key": "default-max-tokens",
+    "type": "number",
+    "label": "默认输出上限",
+    "description": "客户端省略输出上限时使用，单位为 token。为长提示规划容量时一并考虑。",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "model-id",
+    "type": "string",
+    "label": "model-id",
+    "description": "设定客户端请求体中填写的 model 名称。改名后检查引用旧名称的调用配置。",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "chat-template",
+    "type": "string",
+    "label": "chat-template",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "device",
+    "type": "number",
+    "label": "GPU 编号",
+    "description": "填写目标 CUDA 设备编号。单卡选择用此项，多卡分层选择用 devices。",
+    "group": "模型与上下文",
+    "min": 0,
+    "max": 7,
+    "step": 1
+  },
+  {
+    "key": "devices",
+    "type": "string",
+    "label": "devices",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "stage-layers",
+    "type": "string",
+    "label": "stage-layers",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "expert-residency",
+    "type": "string",
+    "label": "expert-residency",
+    "description": "适用于支持专家分层存放的模型。设备内存紧张时可考虑主机内存或磁盘。",
+    "group": "模型与上下文",
+    "choices": [
+      "device",
+      "host",
+      "disk"
+    ]
+  },
+  {
+    "key": "expert-cache-mib",
+    "type": "string",
+    "label": "expert-cache-mib",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "ngram-table",
+    "type": "string",
+    "label": "ngram-table",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "ngram-ram",
+    "type": "boolean",
+    "label": "ngram-ram",
+    "group": "模型与上下文",
+    "default": false
+  },
+  {
+    "key": "no-ngram-table",
+    "type": "boolean",
+    "label": "no-ngram-table",
+    "group": "模型与上下文",
+    "default": false
+  },
+  {
+    "key": "no-cuda-graph",
+    "type": "boolean",
+    "label": "禁用 CUDA Graph",
+    "description": "排查 CUDA Graph 捕获问题时可关闭图执行，并用同一配置对照。",
+    "group": "模型与上下文",
+    "default": false
+  },
+  {
+    "key": "cuda-graph-allowance-mib",
+    "type": "number",
+    "label": "CUDA Graph 预留（MiB）",
+    "description": "开启图执行时可按 MiB 为其留出空间。提高预留会缩小可分配的 KV 池。",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "device-profile",
+    "type": "string",
+    "label": "GPU 路由校准",
+    "description": "优先缩短启动校准时可选 off 使用编译时设置。需要重新测量时选 calibrate。",
+    "group": "模型与上下文",
+    "choices": [
+      "auto",
+      "off",
+      "calibrate"
+    ]
+  },
+  {
+    "key": "device-profile-path",
+    "type": "string",
+    "label": "GPU 路由配置文件",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "context-cost-presets",
+    "type": "string",
+    "label": "context-cost-presets",
+    "group": "模型与上下文"
+  },
+  {
+    "key": "fast-prefill-kernel",
+    "type": "boolean",
+    "label": "快速预填内核",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "prefill-cublas",
+    "type": "boolean",
+    "label": "prefill-cublas",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "no-prefill-cublas-projections",
+    "type": "boolean",
+    "label": "no-prefill-cublas-projections",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "no-prefill-a8",
+    "type": "boolean",
+    "label": "no-prefill-a8",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "mlp-a8-decode",
+    "type": "boolean",
+    "label": "mlp-a8-decode",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "lm-head-q4",
+    "type": "boolean",
+    "label": "lm-head-q4",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "lm-head-q6",
+    "type": "boolean",
+    "label": "lm-head-q6",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "embedding-q4",
+    "type": "boolean",
+    "label": "embedding-q4",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "embedding-q6",
+    "type": "boolean",
+    "label": "embedding-q6",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "mtp-experts-q4",
+    "type": "boolean",
+    "label": "mtp-experts-q4",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "gdn-state-fp16",
+    "type": "boolean",
+    "label": "FP16 GDN 状态",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "rope-yarn",
+    "type": "boolean",
+    "label": "YaRN 长上下文",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "rope-yarn-factor",
+    "type": "number",
+    "label": "YaRN 倍率",
+    "group": "精度与内核",
+    "min": 1,
+    "max": 4,
+    "step": 0.1
+  },
+  {
+    "key": "rope-scaling-factor",
+    "type": "number",
+    "label": "rope-scaling-factor",
+    "group": "精度与内核",
+    "min": 1,
+    "max": 32,
+    "step": 0.1
+  },
+  {
+    "key": "rope-scaling-original-context",
+    "type": "number",
+    "label": "rope-scaling-original-context",
+    "group": "精度与内核"
+  },
+  {
+    "key": "cuda-memory-policy",
+    "type": "string",
+    "label": "cuda-memory-policy",
+    "group": "精度与内核"
+  },
+  {
+    "key": "wddm-evictable-budget",
+    "type": "boolean",
+    "label": "wddm-evictable-budget",
+    "group": "精度与内核",
+    "default": false
+  },
+  {
+    "key": "models-dir",
+    "type": "string",
+    "label": "models-dir",
+    "group": "多模型路由"
+  },
+  {
+    "key": "models-preset",
+    "type": "string",
+    "label": "models-preset",
+    "group": "多模型路由"
+  },
+  {
+    "key": "models-max",
+    "type": "number",
+    "label": "models-max",
+    "group": "多模型路由"
+  },
+  {
+    "key": "no-models-autoload",
+    "type": "boolean",
+    "label": "no-models-autoload",
+    "group": "多模型路由",
+    "default": false
+  },
+  {
+    "key": "sleep-idle-seconds",
+    "type": "number",
+    "label": "sleep-idle-seconds",
+    "group": "多模型路由"
+  },
+  {
+    "key": "unload-idle-seconds",
+    "type": "number",
+    "label": "unload-idle-seconds",
+    "group": "多模型路由"
+  },
+  {
+    "key": "model-suspend",
+    "type": "boolean",
+    "label": "model-suspend",
+    "group": "模型休眠",
+    "default": false
+  },
+  {
+    "key": "suspend-snapshot",
+    "type": "string",
+    "label": "suspend-snapshot",
+    "group": "模型休眠",
+    "choices": [
+      "pageable",
+      "pinned"
+    ]
+  },
+  {
+    "key": "suspend-weights",
+    "type": "string",
+    "label": "suspend-weights",
+    "group": "模型休眠",
+    "choices": [
+      "artifact",
+      "host"
+    ]
+  },
+  {
+    "key": "no-auto-resume",
+    "type": "boolean",
+    "label": "no-auto-resume",
+    "group": "模型休眠",
+    "default": false
+  },
+  {
+    "key": "kv-capacity",
+    "type": "string",
+    "label": "KV 容量",
+    "description": "物理 KV 池供多路请求共享。使用 KVMem 时，显式容量须等于并发数 × (B + R)。",
+    "group": "KV 缓存"
+  },
+  {
+    "key": "kv-headroom-mib",
+    "type": "number",
+    "label": "kv-headroom-mib",
+    "group": "KV 缓存"
+  },
+  {
+    "key": "kv-dtype",
+    "type": "string",
+    "label": "KV 精度",
+    "description": "改变 KV 存储精度后，使用相同提示对照显存占用和长上下文表现。",
+    "group": "KV 缓存",
+    "choices": [
+      "bf16",
+      "int8",
+      "fp8",
+      "nvfp4",
+      "k8v4",
+      "rk8v4",
+      "rk4v4",
+      "rk4v4-e8",
+      "rk2v4-e8"
+    ]
+  },
+  {
+    "key": "no-prefix-reuse",
+    "type": "boolean",
+    "label": "关闭前缀复用",
+    "description": "测量重新处理提示的耗时时可以关闭复用。先清除自动会话标识等依赖复用的设置。",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "device-state-slots",
+    "type": "number",
+    "label": "device-state-slots",
+    "group": "上下文复用"
+  },
+  {
+    "key": "host-state-slots",
+    "type": "number",
+    "label": "host-state-slots",
+    "group": "上下文复用"
+  },
+  {
+    "key": "host-kv-mib",
+    "type": "number",
+    "label": "主机前缀 KV（MiB）",
+    "group": "上下文复用"
+  },
+  {
+    "key": "host-cache-mib",
+    "type": "number",
+    "label": "主机上下文缓存（MiB）",
+    "description": "按 MiB 为主机缓存设总额。使用此项时清除单独的主机状态槽和 KV 预算。",
+    "group": "上下文复用"
+  },
+  {
+    "key": "max-private-continuations",
+    "type": "number",
+    "label": "max-private-continuations",
+    "group": "上下文复用"
+  },
+  {
+    "key": "max-shared-prefixes",
+    "type": "number",
+    "label": "max-shared-prefixes",
+    "group": "上下文复用"
+  },
+  {
+    "key": "max-long-anchors-per-continuation",
+    "type": "number",
+    "label": "max-long-anchors-per-continuation",
+    "group": "上下文复用"
+  },
+  {
+    "key": "auto-long-anchors",
+    "type": "boolean",
+    "label": "auto-long-anchors",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "branch-anchors",
+    "type": "boolean",
+    "label": "branch-anchors",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "no-endpoint-anchors",
+    "type": "boolean",
+    "label": "no-endpoint-anchors",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "long-anchor-spacing",
+    "type": "number",
+    "label": "long-anchor-spacing",
+    "group": "上下文复用"
+  },
+  {
+    "key": "max-cache-markers-per-request",
+    "type": "number",
+    "label": "max-cache-markers-per-request",
+    "group": "上下文复用"
+  },
+  {
+    "key": "auto-prefix-grid",
+    "type": "boolean",
+    "label": "auto-prefix-grid",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "derive-session-keys",
+    "type": "boolean",
+    "label": "自动会话标识",
+    "description": "适合客户端未传会话标识的多轮请求。若改写指令或首条用户消息，引擎会生成新标识。",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "context-cache-policy",
+    "type": "string",
+    "label": "context-cache-policy",
+    "group": "上下文复用",
+    "choices": [
+      "default",
+      "rolling"
+    ]
+  },
+  {
+    "key": "release-diverged-checkpoints",
+    "type": "boolean",
+    "label": "release-diverged-checkpoints",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "thorough-admission-search",
+    "type": "boolean",
+    "label": "thorough-admission-search",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "recency-eviction",
+    "type": "boolean",
+    "label": "recency-eviction",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "value-aware-demote",
+    "type": "boolean",
+    "label": "value-aware-demote",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "kv-lease-growth",
+    "type": "boolean",
+    "label": "kv-lease-growth",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "concurrent-prefill",
+    "type": "boolean",
+    "label": "concurrent-prefill",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "disk-kv-path",
+    "type": "string",
+    "label": "disk-kv-path",
+    "group": "上下文复用"
+  },
+  {
+    "key": "disk-kv-gib",
+    "type": "number",
+    "label": "disk-kv-gib",
+    "group": "上下文复用"
+  },
+  {
+    "key": "disk-kv-restore",
+    "type": "boolean",
+    "label": "disk-kv-restore",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "disk-kv-directstorage",
+    "type": "boolean",
+    "label": "disk-kv-directstorage",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "slot-save-path",
+    "type": "string",
+    "label": "slot-save-path",
+    "group": "上下文复用"
+  },
+  {
+    "key": "auto-save-evicted",
+    "type": "boolean",
+    "label": "auto-save-evicted",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "use-alt-prefix-caching",
+    "type": "boolean",
+    "label": "use-alt-prefix-caching",
+    "group": "上下文复用",
+    "default": false
+  },
+  {
+    "key": "use-original-prefix-caching",
+    "type": "string",
+    "label": "use-original-prefix-caching",
+    "group": "上下文复用"
+  },
+  {
+    "key": "device-snapshot-slots",
+    "type": "number",
+    "label": "device-snapshot-slots",
+    "group": "上下文复用"
+  },
+  {
+    "key": "cache-taps-per-request",
+    "type": "number",
+    "label": "cache-taps-per-request",
+    "group": "上下文复用"
+  },
+  {
+    "key": "cache-tap-ladder",
+    "type": "number",
+    "label": "cache-tap-ladder",
+    "group": "上下文复用"
+  },
+  {
+    "key": "cache-tap-min-gap",
+    "type": "number",
+    "label": "cache-tap-min-gap",
+    "group": "上下文复用"
+  },
+  {
+    "key": "prefix-cache-file",
+    "type": "string",
+    "label": "prefix-cache-file",
+    "group": "上下文复用"
+  },
+  {
+    "key": "spec",
+    "type": "string",
+    "label": "推测解码后端",
+    "description": "先核对模型产物的草稿组件。选择产物内已有的 MTP、DFlash 或 DFlash2。",
+    "group": "推测解码",
+    "choices": [
+      "mtp",
+      "dflash",
+      "dflash2"
+    ]
+  },
+  {
+    "key": "draft-tokens",
+    "type": "number",
+    "label": "每轮草稿 Token",
+    "description": "在 1–15 token 内试调。用同一批请求比较草稿接受率和输出速度。",
+    "group": "推测解码",
+    "min": 1,
+    "max": 15,
+    "step": 1
+  },
+  {
+    "key": "lm-head-draft",
+    "type": "boolean",
+    "label": "使用提案输出头",
+    "group": "推测解码",
+    "default": false
+  },
+  {
+    "key": "full-draft-head",
+    "type": "boolean",
+    "label": "full-draft-head",
+    "group": "推测解码",
+    "default": false
+  },
+  {
+    "key": "adaptive-mtp",
+    "type": "boolean",
+    "label": "自适应 MTP",
+    "description": "仅用于 MTP。可用同一批请求比较自适应与固定草稿长度的表现。",
+    "group": "推测解码",
+    "default": false
+  },
+  {
+    "key": "mtp-attention-window",
+    "type": "number",
+    "label": "mtp-attention-window",
+    "group": "推测解码"
+  },
+  {
+    "key": "ngram-draft-tokens",
+    "type": "number",
+    "label": "N-gram 草稿长度",
+    "description": "设为 0 可关闭 N-gram 草稿。并发大于 1 时，有效草稿长度最高为 15 token。",
+    "group": "推测解码",
+    "min": 0,
+    "max": 63,
+    "step": 1
+  },
+  {
+    "key": "ngram-min-match",
+    "type": "number",
+    "label": "N-gram 最短匹配",
+    "group": "推测解码",
+    "min": 4,
+    "max": 64,
+    "step": 1
+  },
+  {
+    "key": "ngram-archive-mib",
+    "type": "number",
+    "label": "ngram-archive-mib",
+    "group": "推测解码"
+  },
+  {
+    "key": "ngram-session-mib",
+    "type": "number",
+    "label": "ngram-session-mib",
+    "group": "推测解码"
+  },
+  {
+    "key": "ngram-native-sessions",
+    "type": "boolean",
+    "label": "ngram-native-sessions",
+    "group": "推测解码",
+    "default": false
+  },
+  {
+    "key": "lookup-ngram",
+    "type": "number",
+    "label": "lookup-ngram",
+    "group": "推测解码"
+  },
+  {
+    "key": "vision",
+    "type": "boolean",
+    "label": "启用视觉",
+    "description": "需要接收图像时开启。先确认模型产物带视觉组件。",
+    "group": "视觉与媒体",
+    "default": false
+  },
+  {
+    "key": "vision-residency",
+    "type": "string",
+    "label": "视觉驻留方式",
+    "description": "开启视觉后，可按设备内存选择常驻、分时使用设备内存或用 CPU 编码。",
+    "group": "视觉与媒体",
+    "choices": [
+      "resident",
+      "overlay",
+      "cpu"
+    ]
+  },
+  {
+    "key": "vision-cpu",
+    "type": "boolean",
+    "label": "vision-cpu",
+    "group": "视觉与媒体",
+    "default": false
+  },
+  {
+    "key": "vision-max-merged",
+    "type": "number",
+    "label": "视觉合并 Token 上限",
+    "description": "以 64–16384 token 限制单项媒体的编码大小。用 CPU 编码时可从较小上限试起。",
+    "group": "视觉与媒体"
+  },
+  {
+    "key": "media-cache-mib",
+    "type": "number",
+    "label": "media-cache-mib",
+    "group": "视觉与媒体"
+  },
+  {
+    "key": "media-live-mib",
+    "type": "number",
+    "label": "media-live-mib",
+    "group": "视觉与媒体"
+  },
+  {
+    "key": "media-preprocess-threads",
+    "type": "number",
+    "label": "media-preprocess-threads",
+    "group": "视觉与媒体"
+  },
+  {
+    "key": "temperature",
+    "type": "number",
+    "label": "温度",
+    "description": "设为 0 可做贪心对照。比较采样变化时，保持提示和其他采样参数一致。",
+    "group": "采样与思考",
+    "min": 0,
+    "max": 2,
+    "step": 0.01
+  },
+  {
+    "key": "top-p",
+    "type": "number",
+    "label": "Top P",
+    "description": "降低累计概率门槛可缩小采样范围。建议与 Top K 分开试调。",
+    "group": "采样与思考",
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+  },
+  {
+    "key": "top-k",
+    "type": "number",
+    "label": "Top K",
+    "description": "想减少采样备选时可调低 K。本引擎将 0 解释为保留最多 20 个候选。",
+    "group": "采样与思考",
+    "min": 0,
+    "max": 20,
+    "step": 1
+  },
+  {
+    "key": "min-p",
+    "type": "number",
+    "label": "Min P",
+    "group": "采样与思考",
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+  },
+  {
+    "key": "presence-penalty",
+    "type": "number",
+    "label": "存在惩罚",
+    "group": "采样与思考",
+    "min": -2,
+    "max": 2,
+    "step": 0.01
+  },
+  {
+    "key": "frequency-penalty",
+    "type": "number",
+    "label": "频率惩罚",
+    "group": "采样与思考",
+    "min": -2,
+    "max": 2,
+    "step": 0.01
+  },
+  {
+    "key": "seed",
+    "type": "number",
+    "label": "随机种子",
+    "description": "对照采样时可固定种子，并使用相同提示和采样参数。请求可另行指定。",
+    "group": "采样与思考"
+  },
+  {
+    "key": "greedy",
+    "type": "boolean",
+    "label": "贪心解码",
+    "group": "采样与思考",
+    "default": false
+  },
+  {
+    "key": "post-thinking",
+    "type": "boolean",
+    "label": "post-thinking",
+    "group": "采样与思考",
+    "default": false
+  },
+  {
+    "key": "post-thinking-temperature",
+    "type": "number",
+    "label": "post-thinking-temperature",
+    "group": "采样与思考"
+  },
+  {
+    "key": "post-thinking-top-p",
+    "type": "number",
+    "label": "post-thinking-top-p",
+    "group": "采样与思考"
+  },
+  {
+    "key": "post-thinking-top-k",
+    "type": "number",
+    "label": "post-thinking-top-k",
+    "group": "采样与思考"
+  },
+  {
+    "key": "post-thinking-sampler",
+    "type": "string",
+    "label": "post-thinking-sampler",
+    "group": "采样与思考"
+  },
+  {
+    "key": "no-thinking",
+    "type": "boolean",
+    "label": "默认关闭思考",
+    "description": "希望请求省略思考设置时直接作答，可启用此项。与非 none 的默认档位互斥。",
+    "group": "采样与思考",
+    "default": false
+  },
+  {
+    "key": "preserve-thinking",
+    "type": "boolean",
+    "label": "preserve-thinking",
+    "group": "采样与思考",
+    "default": false
+  },
+  {
+    "key": "default-thinking-budget",
+    "type": "number",
+    "label": "默认思考预算",
+    "description": "为默认思考过程分配 token。规划输出上限时也要为最终答复留出空间。",
+    "group": "采样与思考",
+    "min": 1024,
+    "max": 131072,
+    "step": 1024
+  },
+  {
+    "key": "thinking-budget-message",
+    "type": "string",
+    "label": "thinking-budget-message",
+    "group": "采样与思考"
+  },
+  {
+    "key": "default-reasoning-effort",
+    "type": "string",
+    "label": "默认思考强度",
+    "description": "给未指定思考强度的请求选择档位。只需关闭思考时可选 none。",
+    "group": "采样与思考",
+    "choices": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "key": "graft",
+    "type": "string",
+    "label": "graft",
+    "group": "提示注入"
+  },
+  {
+    "key": "default-graft",
+    "type": "string",
+    "label": "default-graft",
+    "group": "提示注入"
+  },
+  {
+    "key": "structured-output",
+    "type": "boolean",
+    "label": "结构化输出",
+    "description": "客户端要按 JSON 或 JSON Schema 约束生成时开启，可先用短请求验证。",
+    "group": "API 行为",
+    "default": false
+  },
+  {
+    "key": "unconstrained-response-format",
+    "type": "boolean",
+    "label": "unconstrained-response-format",
+    "group": "API 行为",
+    "default": false
+  },
+  {
+    "key": "assistant-prefill",
+    "type": "boolean",
+    "label": "assistant-prefill",
+    "group": "API 行为",
+    "default": false
+  },
+  {
+    "key": "lenient-assistant-history",
+    "type": "boolean",
+    "label": "lenient-assistant-history",
+    "group": "API 行为",
+    "default": false
+  },
+  {
+    "key": "usage-chunk-choice",
+    "type": "boolean",
+    "label": "usage-chunk-choice",
+    "group": "API 行为",
+    "default": false
+  },
+  {
+    "key": "host",
+    "type": "string",
+    "label": "监听地址",
+    "description": "仅供本机调用时选择环回地址 127.0.0.1 或 ::1。",
+    "group": "网络与队列"
+  },
+  {
+    "key": "port",
+    "type": "number",
+    "label": "服务端口",
+    "description": "为每个托管模型分配一个空闲端口。界面接受 1024–65535。",
+    "group": "网络与队列",
+    "min": 1024,
+    "max": 65535,
+    "step": 1
+  },
+  {
+    "key": "stats-port",
+    "type": "number",
+    "label": "stats-port",
+    "group": "网络与队列"
+  },
+  {
+    "key": "api-key",
+    "type": "string",
+    "label": "引擎 API 密钥",
+    "description": "用于引擎接口认证。未设置自定义值时，由 LocalInfer 为托管模型提供密钥。",
+    "group": "网络与队列"
+  },
+  {
+    "key": "cors",
+    "type": "boolean",
+    "label": "cors",
+    "group": "网络与队列",
+    "default": false
+  },
+  {
+    "key": "no-webui",
+    "type": "boolean",
+    "label": "no-webui",
+    "description": "只通过 LocalInfer 调用时可关闭引擎自带网页，推理接口仍可使用。",
+    "group": "网络与队列",
+    "default": false
+  },
+  {
+    "key": "webui-mcp-proxy",
+    "type": "boolean",
+    "label": "webui-mcp-proxy",
+    "group": "网络与队列",
+    "default": false
+  },
+  {
+    "key": "max-request-mib",
+    "type": "number",
+    "label": "max-request-mib",
+    "description": "按 MiB 限制一次请求的上传大小。接收图片时，把整个请求体计入上限。",
+    "group": "网络与队列"
+  },
+  {
+    "key": "max-pending-requests",
+    "type": "number",
+    "label": "max-pending-requests",
+    "description": "按请求数限制等待队列。提高此值可以容纳更多等待请求，并发执行数由另一项控制。",
+    "group": "网络与队列"
+  },
+  {
+    "key": "pending-timeout-ms",
+    "type": "number",
+    "label": "pending-timeout-ms",
+    "description": "按毫秒限制请求从准备到获得执行名额的等待时间。",
+    "group": "网络与队列"
+  },
+  {
+    "key": "recover-invariant-failures",
+    "type": "string",
+    "label": "recover-invariant-failures",
+    "group": "网络与队列"
+  },
+  {
+    "key": "response-store-max-records",
+    "type": "number",
+    "label": "response-store-max-records",
+    "group": "网络与队列"
+  },
+  {
+    "key": "response-store-max-mib",
+    "type": "number",
+    "label": "response-store-max-mib",
+    "group": "网络与队列"
+  },
+  {
+    "key": "request-log-jsonl",
+    "type": "string",
+    "label": "request-log-jsonl",
+    "group": "日志"
+  },
+  {
+    "key": "request-log-max-mib",
+    "type": "number",
+    "label": "request-log-max-mib",
+    "description": "需要滚动日志时填正数，并设置请求日志路径。每份日志以 MiB 计。",
+    "group": "日志"
+  },
+  {
+    "key": "request-log-keep",
+    "type": "number",
+    "label": "request-log-keep",
+    "group": "日志"
+  },
+  {
+    "key": "log-stats-interval-ms",
+    "type": "number",
+    "label": "统计间隔（毫秒）",
+    "description": "排查吞吐变化时可调小统计间隔。单位为毫秒，填 0 关闭周期输出。",
+    "group": "日志"
+  },
+  {
+    "key": "log-level",
+    "type": "string",
+    "label": "日志级别",
+    "description": "排查问题时可临时提高日志详细度，定位后调回日常级别。",
+    "group": "日志",
+    "choices": [
+      "trace",
+      "debug",
+      "info",
+      "warning",
+      "error",
+      "critical",
+      "off"
+    ]
+  },
+  {
+    "key": "log-colours",
+    "type": "string",
+    "label": "log-colours",
+    "group": "日志",
+    "choices": [
+      "on",
+      "off"
+    ]
+  },
+  {
+    "key": "log-stats-panel",
+    "type": "string",
+    "label": "log-stats-panel",
+    "group": "日志",
+    "choices": [
+      "on",
+      "off"
+    ]
+  }
+]

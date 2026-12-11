@@ -1,0 +1,107 @@
+name: LocalInfer CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  source-and-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      filename: ${{ steps.package.outputs.filename }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify Linux test prerequisites
+        run: |
+          cmake --version
+          ninja --version
+          c++ --version
+          ssh -V
+          python3 -c 'import ctypes, ensurepip; ctypes.CDLL("libseccomp.so.2")'
+      - name: Test a clean source export and verify the npm package
+        run: |
+          source_dir="${RUNNER_TEMP:?}/localinfer-source"
+          npm run export:source -- "$source_dir"
+          cd "$source_dir"
+          npm test
+          npm run check:package
+      - name: Pack and reproduce the shared release artifact
+        id: package
+        run: |
+          archive_dir="${RUNNER_TEMP:?}/localinfer-package"
+          comparison_dir="$RUNNER_TEMP/localinfer-package-rebuild"
+          mkdir "$archive_dir" "$comparison_dir"
+          (
+            cd "$RUNNER_TEMP/localinfer-source"
+            chmod 0700 lib/cluster-agent.mjs
+            umask 077
+            npm run --silent pack:release -- "$archive_dir" > "$RUNNER_TEMP/localinfer-pack.json"
+          )
+          npm run --silent pack:release -- "$comparison_dir" > "$RUNNER_TEMP/localinfer-pack-rebuild.json"
+          cmp "$RUNNER_TEMP/localinfer-pack.json" "$RUNNER_TEMP/localinfer-pack-rebuild.json"
+          node --input-type=module - "$RUNNER_TEMP/localinfer-pack.json" <<'JS'
+          import assert from 'node:assert/strict'
+          import { appendFileSync, readFileSync } from 'node:fs'
+          const { filename, sha256 } = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+          assert.match(filename, /^dsh-localinfer-[a-zA-Z0-9.+-]+\.tgz$/)
+          assert.match(sha256, /^[a-f0-9]{64}$/)
+          appendFileSync(process.env.GITHUB_OUTPUT, `filename=${filename}\nsha256=${sha256}\n`)
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: localinfer-package
+          path: ${{ runner.temp }}/localinfer-package/${{ steps.package.outputs.filename }}
+          if-no-files-found: error
+          compression-level: 0
+
+  portable-connection:
+    needs: source-and-package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: localinfer-package
+          path: ${{ runner.temp }}/localinfer-package
+      - name: Verify and exercise the shared release tarball
+        shell: bash
+        env:
+          PACKAGE_FILENAME: ${{ needs.source-and-package.outputs.filename }}
+          PACKAGE_SHA256: ${{ needs.source-and-package.outputs.sha256 }}
+        run: npm run test:portable-package -- "${RUNNER_TEMP:?}/localinfer-package/${PACKAGE_FILENAME:?}" "${PACKAGE_SHA256:?}"
+      - name: Check Mach-O and PE runtime detection
+        run: node --test --test-name-pattern="portable runtime" test/runtimes.test.mjs
+      - name: Check Windows OpenSSH stream forwarding
+        if: runner.os == 'Windows'
+        run: node --test --test-name-pattern="Windows SSH" test/ssh-inference-tunnel.test.mjs
+      - name: Check managed engine credential handoff
+        run: node --test test/engine-auth.test.mjs
+      - name: Check desktop install plans and Windows ZIP extraction
+        run: |
+          node --test --test-name-pattern="desktop official installer" test/engine-setup.test.mjs
+          node --test test/engine-zip.test.mjs
+      - name: Check macOS and Linux prebuilt TAR extraction
+        if: runner.os != 'Windows'
+        run: node --test test/engine-tar.test.mjs

@@ -1,0 +1,2604 @@
+[
+  {
+    "key": "threads",
+    "type": "number",
+    "label": "生成 CPU 线程",
+    "description": "影响解码阶段的 CPU 占用。GPU 承担大部分计算时，可从较少线程起步并实测吞吐。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "min": 1,
+    "max": 20,
+    "step": 1
+  },
+  {
+    "key": "threads-batch",
+    "type": "number",
+    "label": "预填 CPU 线程",
+    "description": "提示预填较慢时，可单独调整这组 CPU 线程，观察首个 Token 的等待时间。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "min": 1,
+    "max": 20,
+    "step": 1
+  },
+  {
+    "key": "cpu-mask",
+    "type": "string",
+    "label": "cpu-mask",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-range",
+    "type": "string",
+    "label": "cpu-range",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-strict",
+    "type": "string",
+    "label": "cpu-strict",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "prio",
+    "type": "number",
+    "label": "prio",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "poll",
+    "type": "string",
+    "label": "poll",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-mask-batch",
+    "type": "string",
+    "label": "cpu-mask-batch",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-range-batch",
+    "type": "string",
+    "label": "cpu-range-batch",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-strict-batch",
+    "type": "string",
+    "label": "cpu-strict-batch",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "prio-batch",
+    "type": "number",
+    "label": "prio-batch",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "poll-batch",
+    "type": "string",
+    "label": "poll-batch",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "ctx-size",
+    "type": "number",
+    "label": "上下文池容量",
+    "description": "决定上下文池的容量。长输入、长回复和高并发都要给 KV 缓存留出空间。",
+    "group": "上下文与 KV",
+    "engine": "llamacpp",
+    "min": 128,
+    "max": 4194304,
+    "step": 128
+  },
+  {
+    "key": "predict",
+    "type": "number",
+    "label": "predict",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "n-predict",
+    "type": "number",
+    "label": "n-predict",
+    "description": "限制单次生成的 Token 数。对比推理速度时，可固定这个上限以控制输出长度。",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "batch-size",
+    "type": "number",
+    "label": "逻辑预填分块",
+    "description": "调大逻辑批量可能加快长提示预填，同时增加工作区的内存开销。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "min": 128,
+    "max": 32768,
+    "step": 128
+  },
+  {
+    "key": "ubatch-size",
+    "type": "number",
+    "label": "物理预填分块",
+    "description": "每个计算微批处理的 Token 上限。长提示预填时显存紧张，可尝试调小。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "min": 128,
+    "max": 16384,
+    "step": 128
+  },
+  {
+    "key": "keep",
+    "type": "number",
+    "label": "keep",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "swa-full",
+    "type": "boolean",
+    "label": "swa-full",
+    "group": "上下文与 KV",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "flash-attn",
+    "type": "string",
+    "label": "Flash Attention",
+    "description": "可减少长上下文的注意力临时内存。选 auto 由运行时按设备和模型决定。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "choices": [
+      "auto",
+      "on",
+      "off"
+    ]
+  },
+  {
+    "key": "perf",
+    "type": "boolean",
+    "label": "perf",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-perf",
+    "type": "boolean",
+    "label": "no-perf",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "escape",
+    "type": "boolean",
+    "label": "escape",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-escape",
+    "type": "boolean",
+    "label": "no-escape",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "rope-scaling",
+    "type": "string",
+    "label": "rope-scaling",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "rope-scale",
+    "type": "number",
+    "label": "rope-scale",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "rope-freq-base",
+    "type": "number",
+    "label": "rope-freq-base",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "rope-freq-scale",
+    "type": "number",
+    "label": "rope-freq-scale",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "yarn-orig-ctx",
+    "type": "number",
+    "label": "yarn-orig-ctx",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "yarn-ext-factor",
+    "type": "number",
+    "label": "yarn-ext-factor",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "yarn-attn-factor",
+    "type": "number",
+    "label": "yarn-attn-factor",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "yarn-beta-slow",
+    "type": "number",
+    "label": "yarn-beta-slow",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "yarn-beta-fast",
+    "type": "number",
+    "label": "yarn-beta-fast",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "kv-offload",
+    "type": "boolean",
+    "label": "kv-offload",
+    "description": "允许使用计算设备存放 KV 缓存。开启时要为长上下文和并发请求预留显存。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-kv-offload",
+    "type": "boolean",
+    "label": "no-kv-offload",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "repack",
+    "type": "boolean",
+    "label": "repack",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-repack",
+    "type": "boolean",
+    "label": "no-repack",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-host",
+    "type": "boolean",
+    "label": "no-host",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "cache-type-k",
+    "type": "string",
+    "label": "K 缓存精度",
+    "description": "键缓存使用较低精度可省内存。改用量化格式后，可用长文本检索任务检查效果。",
+    "group": "上下文与 KV",
+    "engine": "llamacpp",
+    "choices": [
+      "f32",
+      "f16",
+      "bf16",
+      "q8_0",
+      "q4_0",
+      "q4_1",
+      "iq4_nl",
+      "q5_0",
+      "q5_1"
+    ]
+  },
+  {
+    "key": "cache-type-v",
+    "type": "string",
+    "label": "V 缓存精度",
+    "description": "值缓存精度可单独调整。选用量化格式前，确认当前后端支持该格式和注意力设置。",
+    "group": "上下文与 KV",
+    "engine": "llamacpp",
+    "choices": [
+      "f32",
+      "f16",
+      "bf16",
+      "q8_0",
+      "q4_0",
+      "q4_1",
+      "iq4_nl",
+      "q5_0",
+      "q5_1"
+    ]
+  },
+  {
+    "key": "defrag-thold",
+    "type": "number",
+    "label": "defrag-thold",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "rpc",
+    "type": "string",
+    "label": "远程 RPC 设备",
+    "group": "GPU 与集群",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mlock",
+    "type": "boolean",
+    "label": "mlock",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "mmap",
+    "type": "boolean",
+    "label": "mmap",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-mmap",
+    "type": "boolean",
+    "label": "no-mmap",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "direct-io",
+    "type": "boolean",
+    "label": "direct-io",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-direct-io",
+    "type": "boolean",
+    "label": "no-direct-io",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "load-mode",
+    "type": "string",
+    "label": "权重读取模式",
+    "description": "可按磁盘与内存条件选择加载方式。先用 auto，再比较启动耗时和内存压力。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "choices": [
+      "auto",
+      "none",
+      "mmap",
+      "mlock",
+      "mmap+mlock",
+      "dio"
+    ]
+  },
+  {
+    "key": "lazy-mode",
+    "type": "string",
+    "label": "lazy-mode",
+    "description": "配合 mmap 按需读取部分张量，可减少常驻内存，并把部分读盘开销移到推理期间。",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "numa",
+    "type": "string",
+    "label": "numa",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "device",
+    "type": "string",
+    "label": "device",
+    "description": "为 GPU 卸载指定设备。选用运行时列出的设备名，留空沿用默认设备选择。",
+    "group": "GPU 与集群",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "list-devices",
+    "type": "boolean",
+    "label": "list-devices",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "override-tensor",
+    "type": "string",
+    "label": "override-tensor",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-moe",
+    "type": "boolean",
+    "label": "cpu-moe",
+    "description": "让专家权重留在主机内存，帮助在显存有限时运行 MoE 模型。推理速度也会受主机带宽影响。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "n-cpu-moe",
+    "type": "number",
+    "label": "n-cpu-moe",
+    "description": "把前面若干层的专家权重放在主机内存。可逐步增加层数，兼顾显存占用和吞吐。",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "moe-cache-mib",
+    "type": "number",
+    "label": "moe-cache-mib",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "n-cpu-ffn",
+    "type": "number",
+    "label": "n-cpu-ffn",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "gpu-layers",
+    "type": "number",
+    "label": "GPU 卸载层数",
+    "description": "与 n-gpu-layers 对应。使用当前运行时支持的名称设置模型放入 GPU 的层数。",
+    "group": "GPU 与集群",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "n-gpu-layers",
+    "type": "number",
+    "label": "GPU 卸载层数",
+    "description": "增加放入 GPU 的层数可减少 CPU 运算，也会提高显存占用。显存紧张时可逐步减小。",
+    "group": "GPU 与集群",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "split-mode",
+    "type": "string",
+    "label": "split-mode",
+    "description": "多卡时决定模型如何拆分。比较不同方式时，留意每张卡的显存占用和卡间传输。",
+    "group": "GPU 与集群",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "tensor-split",
+    "type": "string",
+    "label": "tensor-split",
+    "description": "用比例分配各卡承载的模型部分。各卡显存不等时，可按有效剩余容量安排。",
+    "group": "GPU 与集群",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "main-gpu",
+    "type": "string",
+    "label": "main-gpu",
+    "group": "GPU 与集群",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "fit",
+    "type": "string",
+    "label": "fit",
+    "description": "允许引擎按可用显存调节未指定的参数。对比固定配置的性能时，可关闭自动调整。",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "fit-target",
+    "type": "string",
+    "label": "fit-target",
+    "description": "设定自动适配时各设备预留的显存余量，单位为 MiB。GPU 有其他任务时可调大。",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "fit-device-limit",
+    "type": "string",
+    "label": "fit-device-limit",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "fit-unified-limit",
+    "type": "string",
+    "label": "fit-unified-limit",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "fit-ctx",
+    "type": "number",
+    "label": "fit-ctx",
+    "description": "给自动适配设定上下文下限。长输入还要容纳回复时，可适当提高。",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "check-tensors",
+    "type": "boolean",
+    "label": "check-tensors",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "override-kv",
+    "type": "string",
+    "label": "override-kv",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "op-offload",
+    "type": "boolean",
+    "label": "op-offload",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-op-offload",
+    "type": "boolean",
+    "label": "no-op-offload",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "lora",
+    "type": "string",
+    "label": "lora",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "lora-scaled",
+    "type": "string",
+    "label": "lora-scaled",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "control-vector",
+    "type": "string",
+    "label": "control-vector",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "control-vector-scaled",
+    "type": "string",
+    "label": "control-vector-scaled",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "control-vector-layer-range",
+    "type": "string",
+    "label": "control-vector-layer-range",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "model",
+    "type": "string",
+    "label": "model",
+    "description": "在「模型与服务」中选择本机 GGUF 文件，启动时会使用登记的路径。",
+    "group": "服务与队列",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "model-url",
+    "type": "string",
+    "label": "model-url",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "docker-repo",
+    "type": "string",
+    "label": "docker-repo",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "hf-repo",
+    "type": "string",
+    "label": "hf-repo",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "hf-file",
+    "type": "string",
+    "label": "hf-file",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "hf-token",
+    "type": "string",
+    "label": "hf-token",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "log-disable",
+    "type": "boolean",
+    "label": "log-disable",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "log-file",
+    "type": "string",
+    "label": "log-file",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "log-jsonl",
+    "type": "boolean",
+    "label": "log-jsonl",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-log-jsonl",
+    "type": "boolean",
+    "label": "no-log-jsonl",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "log-colors",
+    "type": "string",
+    "label": "log-colors",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "verbose",
+    "type": "boolean",
+    "label": "verbose",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "log-verbose",
+    "type": "boolean",
+    "label": "log-verbose",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "offline",
+    "type": "boolean",
+    "label": "offline",
+    "description": "用已准备的本机权重或缓存启动，避免启动时尝试下载模型。",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "verbosity",
+    "type": "number",
+    "label": "verbosity",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "log-verbosity",
+    "type": "number",
+    "label": "log-verbosity",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "log-prefix",
+    "type": "boolean",
+    "label": "log-prefix",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-log-prefix",
+    "type": "boolean",
+    "label": "no-log-prefix",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "log-timestamps",
+    "type": "boolean",
+    "label": "log-timestamps",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-log-timestamps",
+    "type": "boolean",
+    "label": "no-log-timestamps",
+    "group": "计算",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "spec-draft-type-k",
+    "type": "string",
+    "label": "spec-draft-type-k",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cache-type-k-draft",
+    "type": "string",
+    "label": "cache-type-k-draft",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-type-v",
+    "type": "string",
+    "label": "spec-draft-type-v",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cache-type-v-draft",
+    "type": "string",
+    "label": "cache-type-v-draft",
+    "group": "计算",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "samplers",
+    "type": "string",
+    "label": "samplers",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "seed",
+    "type": "string",
+    "label": "随机种子",
+    "description": "做采样对比时可固定种子，并使用相同的提示、模型和运行时来复现结果。",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "sampler-seq",
+    "type": "string",
+    "label": "sampler-seq",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "sampling-seq",
+    "type": "string",
+    "label": "sampling-seq",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "ignore-eos",
+    "type": "boolean",
+    "label": "ignore-eos",
+    "group": "采样",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "temp",
+    "type": "number",
+    "label": "温度",
+    "description": "越低越倾向高概率词元。贪心解码对比可设为 0。",
+    "group": "采样",
+    "engine": "llamacpp",
+    "min": 0,
+    "max": 2,
+    "step": 0.01
+  },
+  {
+    "key": "temperature",
+    "type": "number",
+    "label": "temperature",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "top-k",
+    "type": "number",
+    "label": "Top K",
+    "description": "限制每步的候选数量。降低取值可减少罕见词元被选中的机会。",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "top-p",
+    "type": "number",
+    "label": "Top P",
+    "description": "按累计概率缩小候选范围。较低的值使生成更集中，1 关闭这项限制。",
+    "group": "采样",
+    "engine": "llamacpp",
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+  },
+  {
+    "key": "min-p",
+    "type": "number",
+    "label": "Min P",
+    "description": "以最可能词元的概率为参照，过滤概率过低的候选。0 关闭这项限制。",
+    "group": "采样",
+    "engine": "llamacpp",
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+  },
+  {
+    "key": "top-nsigma",
+    "type": "number",
+    "label": "top-nsigma",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "top-n-sigma",
+    "type": "number",
+    "label": "top-n-sigma",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "xtc-probability",
+    "type": "number",
+    "label": "xtc-probability",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "xtc-threshold",
+    "type": "number",
+    "label": "xtc-threshold",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "typical",
+    "type": "number",
+    "label": "typical",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "typical-p",
+    "type": "number",
+    "label": "typical-p",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "repeat-last-n",
+    "type": "number",
+    "label": "repeat-last-n",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "repeat-penalty",
+    "type": "number",
+    "label": "repeat-penalty",
+    "description": "略微提高可减少重复，过高可能破坏术语或代码。设为 1 可恢复中性。",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "presence-penalty",
+    "type": "number",
+    "label": "presence-penalty",
+    "description": "提高取值可减少已经出现过的词元再次入选，适合减少内容重复。",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "frequency-penalty",
+    "type": "number",
+    "label": "frequency-penalty",
+    "description": "提高取值会更强地压低频繁出现的词元。可从 0 开始观察重复情况。",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "dry-multiplier",
+    "type": "number",
+    "label": "dry-multiplier",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "dry-base",
+    "type": "number",
+    "label": "dry-base",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "dry-allowed-length",
+    "type": "number",
+    "label": "dry-allowed-length",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "dry-penalty-last-n",
+    "type": "number",
+    "label": "dry-penalty-last-n",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "dry-sequence-breaker",
+    "type": "string",
+    "label": "dry-sequence-breaker",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "adaptive-target",
+    "type": "number",
+    "label": "adaptive-target",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "adaptive-decay",
+    "type": "number",
+    "label": "adaptive-decay",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "dynatemp-range",
+    "type": "number",
+    "label": "dynatemp-range",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "dynatemp-exp",
+    "type": "number",
+    "label": "dynatemp-exp",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mirostat",
+    "type": "number",
+    "label": "mirostat",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mirostat-lr",
+    "type": "number",
+    "label": "mirostat-lr",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mirostat-ent",
+    "type": "number",
+    "label": "mirostat-ent",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "logit-bias",
+    "type": "string",
+    "label": "logit-bias",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "grammar",
+    "type": "string",
+    "label": "grammar",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "grammar-file",
+    "type": "string",
+    "label": "grammar-file",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "json-schema",
+    "type": "string",
+    "label": "json-schema",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "json-schema-file",
+    "type": "string",
+    "label": "json-schema-file",
+    "group": "采样",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "backend-sampling",
+    "type": "boolean",
+    "label": "backend-sampling",
+    "group": "采样",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "spec-draft-hf",
+    "type": "string",
+    "label": "spec-draft-hf",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "hf-repo-draft",
+    "type": "string",
+    "label": "hf-repo-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-threads",
+    "type": "number",
+    "label": "spec-draft-threads",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "threads-draft",
+    "type": "number",
+    "label": "threads-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-threads-batch",
+    "type": "number",
+    "label": "spec-draft-threads-batch",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "threads-batch-draft",
+    "type": "number",
+    "label": "threads-batch-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-cpu-mask",
+    "type": "string",
+    "label": "spec-draft-cpu-mask",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-mask-draft",
+    "type": "string",
+    "label": "cpu-mask-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-cpu-range",
+    "type": "string",
+    "label": "spec-draft-cpu-range",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-range-draft",
+    "type": "string",
+    "label": "cpu-range-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-cpu-strict",
+    "type": "string",
+    "label": "spec-draft-cpu-strict",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-strict-draft",
+    "type": "string",
+    "label": "cpu-strict-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-prio",
+    "type": "number",
+    "label": "spec-draft-prio",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "prio-draft",
+    "type": "number",
+    "label": "prio-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-poll",
+    "type": "string",
+    "label": "spec-draft-poll",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "poll-draft",
+    "type": "string",
+    "label": "poll-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-cpu-mask-batch",
+    "type": "string",
+    "label": "spec-draft-cpu-mask-batch",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-mask-batch-draft",
+    "type": "string",
+    "label": "cpu-mask-batch-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-cpu-strict-batch",
+    "type": "string",
+    "label": "spec-draft-cpu-strict-batch",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cpu-strict-batch-draft",
+    "type": "string",
+    "label": "cpu-strict-batch-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-prio-batch",
+    "type": "number",
+    "label": "spec-draft-prio-batch",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "prio-batch-draft",
+    "type": "number",
+    "label": "prio-batch-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-poll-batch",
+    "type": "string",
+    "label": "spec-draft-poll-batch",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "poll-batch-draft",
+    "type": "string",
+    "label": "poll-batch-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-override-tensor",
+    "type": "string",
+    "label": "spec-draft-override-tensor",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "override-tensor-draft",
+    "type": "string",
+    "label": "override-tensor-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-cpu-moe",
+    "type": "boolean",
+    "label": "spec-draft-cpu-moe",
+    "group": "推测解码",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "cpu-moe-draft",
+    "type": "boolean",
+    "label": "cpu-moe-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "spec-draft-n-cpu-moe",
+    "type": "number",
+    "label": "spec-draft-n-cpu-moe",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-ncmoe",
+    "type": "number",
+    "label": "spec-draft-ncmoe",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "n-cpu-moe-draft",
+    "type": "number",
+    "label": "n-cpu-moe-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-n-max",
+    "type": "number",
+    "label": "每轮草稿 Token",
+    "description": "控制每轮草稿的候选长度。调大后结合接受率、吞吐和显存占用判断收益。",
+    "group": "推测解码",
+    "engine": "llamacpp",
+    "min": 1,
+    "max": 64,
+    "step": 1
+  },
+  {
+    "key": "spec-draft-n-min",
+    "type": "number",
+    "label": "最小草稿 Token",
+    "group": "推测解码",
+    "engine": "llamacpp",
+    "min": 0,
+    "max": 64,
+    "step": 1
+  },
+  {
+    "key": "spec-draft-n-ubatch",
+    "type": "number",
+    "label": "spec-draft-n-ubatch",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-synth-len",
+    "type": "string",
+    "label": "spec-synth-len",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-synth-rates",
+    "type": "string",
+    "label": "spec-synth-rates",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-p-split",
+    "type": "number",
+    "label": "spec-draft-p-split",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "draft-p-split",
+    "type": "number",
+    "label": "draft-p-split",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-p-min",
+    "type": "number",
+    "label": "草稿概率阈值",
+    "group": "推测解码",
+    "engine": "llamacpp",
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+  },
+  {
+    "key": "draft-p-min",
+    "type": "number",
+    "label": "draft-p-min",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-backend-sampling",
+    "type": "boolean",
+    "label": "spec-draft-backend-sampling",
+    "group": "推测解码",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-spec-draft-backend-sampling",
+    "type": "boolean",
+    "label": "no-spec-draft-backend-sampling",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "spec-draft-sampling",
+    "type": "string",
+    "label": "spec-draft-sampling",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-device",
+    "type": "string",
+    "label": "spec-draft-device",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "device-draft",
+    "type": "string",
+    "label": "device-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-ngl",
+    "type": "number",
+    "label": "spec-draft-ngl",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "gpu-layers-draft",
+    "type": "number",
+    "label": "gpu-layers-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "n-gpu-layers-draft",
+    "type": "number",
+    "label": "n-gpu-layers-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-draft-model",
+    "type": "string",
+    "label": "草稿模型文件",
+    "description": "使用独立草稿时，从模型配置中选择与主权重配套的本机文件。",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "model-draft",
+    "type": "string",
+    "label": "model-draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-type",
+    "type": "string",
+    "label": "推测解码方式",
+    "description": "选择草稿候选的来源。基线对照可选 none，启用 MTP 前先核对模型和运行时。",
+    "group": "推测解码",
+    "engine": "llamacpp",
+    "choices": [
+      "none",
+      "draft-mtp",
+      "ngram-simple",
+      "ngram-map-k",
+      "ngram-map-k4v",
+      "ngram-mod",
+      "ngram-cache",
+      "draft-mtp,ngram-simple",
+      "draft-mtp,ngram-map-k",
+      "draft-dflash",
+      "draft-dspark",
+      "draft-simple",
+      "draft-eagle3"
+    ]
+  },
+  {
+    "key": "spec-ngram-mod-n-min",
+    "type": "number",
+    "label": "spec-ngram-mod-n-min",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-mod-n-max",
+    "type": "number",
+    "label": "spec-ngram-mod-n-max",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-mod-n-match",
+    "type": "number",
+    "label": "spec-ngram-mod-n-match",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-simple-size-n",
+    "type": "number",
+    "label": "spec-ngram-simple-size-n",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-simple-size-m",
+    "type": "number",
+    "label": "spec-ngram-simple-size-m",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-simple-min-hits",
+    "type": "number",
+    "label": "spec-ngram-simple-min-hits",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-map-k-size-n",
+    "type": "number",
+    "label": "spec-ngram-map-k-size-n",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-map-k-size-m",
+    "type": "number",
+    "label": "spec-ngram-map-k-size-m",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-map-k-min-hits",
+    "type": "number",
+    "label": "spec-ngram-map-k-min-hits",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-map-k4v-size-n",
+    "type": "number",
+    "label": "spec-ngram-map-k4v-size-n",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-map-k4v-size-m",
+    "type": "number",
+    "label": "spec-ngram-map-k4v-size-m",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-map-k4v-min-hits",
+    "type": "number",
+    "label": "spec-ngram-map-k4v-min-hits",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "draft",
+    "type": "number",
+    "label": "draft",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "draft-n",
+    "type": "number",
+    "label": "draft-n",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "draft-max",
+    "type": "number",
+    "label": "draft-max",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "draft-min",
+    "type": "number",
+    "label": "draft-min",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "draft-n-min",
+    "type": "number",
+    "label": "draft-n-min",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-size-n",
+    "type": "number",
+    "label": "spec-ngram-size-n",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-size-m",
+    "type": "number",
+    "label": "spec-ngram-size-m",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "spec-ngram-min-hits",
+    "type": "number",
+    "label": "spec-ngram-min-hits",
+    "group": "推测解码",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "lookup-cache-static",
+    "type": "string",
+    "label": "lookup-cache-static",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "lookup-cache-dynamic",
+    "type": "string",
+    "label": "lookup-cache-dynamic",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "kv-unified-per-slot",
+    "type": "number",
+    "label": "kv-unified-per-slot",
+    "description": "运行时支持此选项时，可用它为并发槽位设定上下文上限。还需检查共享池总容量。",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "ctx-checkpoints",
+    "type": "number",
+    "label": "ctx-checkpoints",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "swa-checkpoints",
+    "type": "number",
+    "label": "swa-checkpoints",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "checkpoint-min-step",
+    "type": "number",
+    "label": "checkpoint-min-step",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cache-ram",
+    "type": "number",
+    "label": "cache-ram",
+    "description": "控制主机内存中提示缓存的预算，单位为 MiB。设为 0 可关闭这部分缓存。",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "kv-unified",
+    "type": "boolean",
+    "label": "kv-unified",
+    "description": "让多个请求共享 KV 缓存池。短请求和长请求混跑时，按实际并发测量容量余量。",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-kv-unified",
+    "type": "boolean",
+    "label": "no-kv-unified",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "cache-idle-slots",
+    "type": "boolean",
+    "label": "cache-idle-slots",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-cache-idle-slots",
+    "type": "boolean",
+    "label": "no-cache-idle-slots",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "context-shift",
+    "type": "boolean",
+    "label": "context-shift",
+    "description": "在窗口耗尽后移出部分历史，使生成得以继续。需要保留完整历史时应预留上下文。",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-context-shift",
+    "type": "boolean",
+    "label": "no-context-shift",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "reverse-prompt",
+    "type": "string",
+    "label": "reverse-prompt",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "special",
+    "type": "boolean",
+    "label": "special",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "warmup",
+    "type": "boolean",
+    "label": "warmup",
+    "description": "把一部分首次推理开销移到启动阶段，可减少首个请求的等待。",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-warmup",
+    "type": "boolean",
+    "label": "no-warmup",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "spm-infill",
+    "type": "boolean",
+    "label": "spm-infill",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "pooling",
+    "type": "string",
+    "label": "pooling",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "parallel",
+    "type": "number",
+    "label": "并发请求",
+    "description": "控制可同时服务的请求数。调高并发后，要用典型输入长度检查各请求的可用上下文。",
+    "group": "上下文与 KV",
+    "engine": "llamacpp",
+    "min": 1,
+    "max": 8,
+    "step": 1
+  },
+  {
+    "key": "cont-batching",
+    "type": "boolean",
+    "label": "cont-batching",
+    "description": "允许活跃请求共用计算批次。提高并发后可一起观察总吞吐和单请求等待时间。",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-cont-batching",
+    "type": "boolean",
+    "label": "no-cont-batching",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "mmproj",
+    "type": "string",
+    "label": "视觉投影器",
+    "description": "视觉推理需要与主模型配套的投影文件。导入图片模型时可核对两者的版本。",
+    "group": "视觉与媒体",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mmproj-url",
+    "type": "string",
+    "label": "mmproj-url",
+    "group": "视觉与媒体",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mmproj-auto",
+    "type": "boolean",
+    "label": "mmproj-auto",
+    "group": "视觉与媒体",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-mmproj",
+    "type": "boolean",
+    "label": "no-mmproj",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-mmproj-auto",
+    "type": "boolean",
+    "label": "no-mmproj-auto",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "mmproj-offload",
+    "type": "boolean",
+    "label": "mmproj-offload",
+    "group": "视觉与媒体",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-mmproj-offload",
+    "type": "boolean",
+    "label": "no-mmproj-offload",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "mmproj-device",
+    "type": "string",
+    "label": "mmproj-device",
+    "group": "视觉与媒体",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "image-min-tokens",
+    "type": "number",
+    "label": "image-min-tokens",
+    "group": "视觉与媒体",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "image-max-tokens",
+    "type": "number",
+    "label": "image-max-tokens",
+    "group": "视觉与媒体",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mtmd-batch-max-tokens",
+    "type": "number",
+    "label": "mtmd-batch-max-tokens",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "video-fps",
+    "type": "number",
+    "label": "video-fps",
+    "group": "视觉与媒体",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "video-timestamp-interval",
+    "type": "number",
+    "label": "video-timestamp-interval",
+    "group": "视觉与媒体",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "video-ffmpeg-dir",
+    "type": "string",
+    "label": "video-ffmpeg-dir",
+    "group": "视觉与媒体",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "alias",
+    "type": "string",
+    "label": "公开模型 ID",
+    "group": "服务与队列",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "tags",
+    "type": "string",
+    "label": "tags",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "embd-normalize",
+    "type": "number",
+    "label": "embd-normalize",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "host",
+    "type": "string",
+    "label": "监听地址",
+    "description": "本机调用可绑定回环地址。供其他主机访问时，确认监听接口和鉴权设置。",
+    "group": "服务与队列",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "port",
+    "type": "string",
+    "label": "服务端口",
+    "description": "在「模型与服务」中为托管实例设置空闲端口，避免与其他服务冲突。",
+    "group": "服务与队列",
+    "engine": "llamacpp",
+    "min": 1024,
+    "max": 65535,
+    "step": 1
+  },
+  {
+    "key": "reuse-port",
+    "type": "boolean",
+    "label": "reuse-port",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "path",
+    "type": "string",
+    "label": "path",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cors-origins",
+    "type": "string",
+    "label": "cors-origins",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cors-methods",
+    "type": "string",
+    "label": "cors-methods",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cors-headers",
+    "type": "string",
+    "label": "cors-headers",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cors-credentials",
+    "type": "boolean",
+    "label": "cors-credentials",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-cors-credentials",
+    "type": "boolean",
+    "label": "no-cors-credentials",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "api-prefix",
+    "type": "string",
+    "label": "api-prefix",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "ui-config",
+    "type": "string",
+    "label": "ui-config",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "webui-config",
+    "type": "string",
+    "label": "webui-config",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "ui-config-file",
+    "type": "string",
+    "label": "ui-config-file",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "webui-config-file",
+    "type": "string",
+    "label": "webui-config-file",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "ui-mcp-proxy",
+    "type": "boolean",
+    "label": "ui-mcp-proxy",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "webui-mcp-proxy",
+    "type": "boolean",
+    "label": "webui-mcp-proxy",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-ui-mcp-proxy",
+    "type": "boolean",
+    "label": "no-ui-mcp-proxy",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-webui-mcp-proxy",
+    "type": "boolean",
+    "label": "no-webui-mcp-proxy",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "tools",
+    "type": "string",
+    "label": "tools",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "tools-runtime",
+    "type": "string",
+    "label": "tools-runtime",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mcp-servers-config",
+    "type": "string",
+    "label": "mcp-servers-config",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "mcp-servers-json",
+    "type": "string",
+    "label": "mcp-servers-json",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "agent",
+    "type": "boolean",
+    "label": "agent",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-agent",
+    "type": "boolean",
+    "label": "no-agent",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "ui",
+    "type": "boolean",
+    "label": "ui",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "webui",
+    "type": "boolean",
+    "label": "webui",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-ui",
+    "type": "boolean",
+    "label": "no-ui",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-webui",
+    "type": "boolean",
+    "label": "no-webui",
+    "description": "仅通过 API 调用时，可关闭运行时自带的网页入口。",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "connect",
+    "type": "boolean",
+    "label": "connect",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "connect-code",
+    "type": "string",
+    "label": "connect-code",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "embedding",
+    "type": "boolean",
+    "label": "embedding",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "embeddings",
+    "type": "boolean",
+    "label": "embeddings",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "rerank",
+    "type": "boolean",
+    "label": "rerank",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "reranking",
+    "type": "boolean",
+    "label": "reranking",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "api-key",
+    "type": "string",
+    "label": "API 密钥",
+    "group": "服务与队列",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "api-key-file",
+    "type": "string",
+    "label": "api-key-file",
+    "group": "服务与队列",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "ssl-key-file",
+    "type": "string",
+    "label": "ssl-key-file",
+    "group": "服务与队列",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "ssl-cert-file",
+    "type": "string",
+    "label": "ssl-cert-file",
+    "group": "服务与队列",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "chat-template-kwargs",
+    "type": "string",
+    "label": "chat-template-kwargs",
+    "group": "思考与模板",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "timeout",
+    "type": "number",
+    "label": "timeout",
+    "group": "服务与队列",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "sse-ping-interval",
+    "type": "number",
+    "label": "sse-ping-interval",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "threads-http",
+    "type": "number",
+    "label": "threads-http",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "cache-prompt",
+    "type": "boolean",
+    "label": "cache-prompt",
+    "description": "重复请求含有相同提示前缀时，可少做一次预填。观察缓存命中对首个 Token 延迟的影响。",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-cache-prompt",
+    "type": "boolean",
+    "label": "no-cache-prompt",
+    "description": "测量完整预填耗时时可关闭提示缓存，并检查服务报告的缓存命中数量。",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "cache-reuse",
+    "type": "number",
+    "label": "cache-reuse",
+    "group": "上下文与 KV",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "metrics",
+    "type": "boolean",
+    "label": "metrics",
+    "description": "接入监控时可开启 /metrics，用于观察请求计数、吞吐和队列。",
+    "group": "服务与队列",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "props",
+    "type": "boolean",
+    "label": "props",
+    "group": "服务与队列",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "slots",
+    "type": "boolean",
+    "label": "slots",
+    "group": "服务与队列",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-slots",
+    "type": "boolean",
+    "label": "no-slots",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "slot-save-path",
+    "type": "string",
+    "label": "slot-save-path",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "media-path",
+    "type": "string",
+    "label": "media-path",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "models-dir",
+    "type": "string",
+    "label": "models-dir",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "models-preset",
+    "type": "string",
+    "label": "models-preset",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "models-max",
+    "type": "number",
+    "label": "models-max",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "models-autoload",
+    "type": "boolean",
+    "label": "models-autoload",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-models-autoload",
+    "type": "boolean",
+    "label": "no-models-autoload",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "jinja",
+    "type": "boolean",
+    "label": "jinja",
+    "description": "让模型的聊天模板组织角色和消息。排查工具调用格式时可检查所用模板。",
+    "group": "思考与模板",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-jinja",
+    "type": "boolean",
+    "label": "no-jinja",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "reasoning-format",
+    "type": "string",
+    "label": "reasoning-format",
+    "group": "思考与模板",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "reasoning",
+    "type": "string",
+    "label": "思考开关",
+    "description": "控制聊天模板是否启用思考。选 auto 交给模板判断，做延迟对比时可固定开关。",
+    "group": "思考与模板",
+    "engine": "llamacpp",
+    "choices": [
+      "auto",
+      "on",
+      "off"
+    ]
+  },
+  {
+    "key": "reasoning-effort",
+    "type": "string",
+    "label": "默认思考档位",
+    "description": "为支持思考档位的模板设置默认值。选 default 可沿用模板自己的档位。",
+    "group": "思考与模板",
+    "engine": "llamacpp",
+    "choices": [
+      "default",
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "key": "reasoning-budget",
+    "type": "number",
+    "label": "思考预算",
+    "description": "限制思考阶段所用的 Token，可给正文留出生成空间。",
+    "group": "思考与模板",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "reasoning-budget-message",
+    "type": "string",
+    "label": "reasoning-budget-message",
+    "group": "思考与模板",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "reasoning-preserve",
+    "type": "boolean",
+    "label": "reasoning-preserve",
+    "group": "思考与模板",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-reasoning-preserve",
+    "type": "boolean",
+    "label": "no-reasoning-preserve",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "chat-template",
+    "type": "string",
+    "label": "chat-template",
+    "group": "思考与模板",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "chat-template-file",
+    "type": "string",
+    "label": "模板文件",
+    "description": "用本机文件覆盖聊天模板。留空沿用模型模板，更换后可试验角色和工具调用格式。",
+    "group": "思考与模板",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "skip-chat-parsing",
+    "type": "boolean",
+    "label": "skip-chat-parsing",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-skip-chat-parsing",
+    "type": "boolean",
+    "label": "no-skip-chat-parsing",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "prefill-assistant",
+    "type": "boolean",
+    "label": "prefill-assistant",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "no-prefill-assistant",
+    "type": "boolean",
+    "label": "no-prefill-assistant",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "slot-prompt-similarity",
+    "type": "string",
+    "label": "slot-prompt-similarity",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "lora-init-without-apply",
+    "type": "boolean",
+    "label": "lora-init-without-apply",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "sleep-idle-seconds",
+    "type": "string",
+    "label": "sleep-idle-seconds",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "log-prompts-dir",
+    "type": "string",
+    "label": "log-prompts-dir",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "embd-gemma-default",
+    "type": "boolean",
+    "label": "embd-gemma-default",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "fim-qwen-1",
+    "type": "string",
+    "label": "fim-qwen-1",
+    "group": "服务与高级",
+    "engine": "llamacpp"
+  },
+  {
+    "key": "fim-qwen-3b-default",
+    "type": "boolean",
+    "label": "fim-qwen-3b-default",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "fim-qwen-7b-default",
+    "type": "boolean",
+    "label": "fim-qwen-7b-default",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "fim-qwen-7b-spec",
+    "type": "boolean",
+    "label": "fim-qwen-7b-spec",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "fim-qwen-14b-spec",
+    "type": "boolean",
+    "label": "fim-qwen-14b-spec",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "fim-qwen-30b-default",
+    "type": "boolean",
+    "label": "fim-qwen-30b-default",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "gpt-oss-20b-default",
+    "type": "boolean",
+    "label": "gpt-oss-20b-default",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "gpt-oss-120b-default",
+    "type": "boolean",
+    "label": "gpt-oss-120b-default",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "vision-gemma-4b-default",
+    "type": "boolean",
+    "label": "vision-gemma-4b-default",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "vision-gemma-12b-default",
+    "type": "boolean",
+    "label": "vision-gemma-12b-default",
+    "group": "服务与高级",
+    "engine": "llamacpp",
+    "default": false
+  },
+  {
+    "key": "spec-default",
+    "type": "boolean",
+    "label": "spec-default",
+    "group": "推测解码",
+    "engine": "llamacpp",
+    "default": false
+  }
+]
