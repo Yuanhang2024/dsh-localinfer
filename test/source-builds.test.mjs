@@ -289,7 +289,11 @@ buildTest('an isolated local Python source package builds in a private copied ve
   writeFileSync(join(packageRoot, 'sglang', '__init__.py'), '')
   writeFileSync(join(packageRoot, 'sglang', 'launch_server.py'), 'print("local package fixture, no model or GPU")\n')
   writeFileSync(join(packageRoot, 'fixture_backend.py'), `import pathlib,zipfile\ndef build_wheel(wheel_directory,config_settings=None,metadata_directory=None):\n name='sglang-0.0.1-py3-none-any.whl'\n with zipfile.ZipFile(pathlib.Path(wheel_directory)/name,'w') as w:\n  for f in pathlib.Path('sglang').glob('*.py'): w.write(f,str(f))\n  w.writestr('sglang-0.0.1.dist-info/METADATA','Metadata-Version: 2.1\\nName: sglang\\nVersion: 0.0.1\\n')\n  w.writestr('sglang-0.0.1.dist-info/WHEEL','Wheel-Version: 1.0\\nGenerator: fixture\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')\n  w.writestr('sglang-0.0.1.dist-info/RECORD','')\n return name\n`)
-  const manager = new SourceBuildManager({ root: f.root, hardware })
+  // The pure-Python wheel needs CUDA tool discovery only to select the SGLang build profile.
+  const fixtureBin = join(f.dir, 'fixture-bin')
+  mkdirSync(fixtureBin)
+  writeFileSync(join(fixtureBin, 'nvcc'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const manager = new SourceBuildManager({ root: f.root, hardware, env: { ...process.env, PATH: fixtureBin + ':' + process.env.PATH } })
   try {
     const missing = await manager.plan({ backendId: 'sglang', sourcePath: f.source, accelerator: 'cuda' }); assert.equal(missing.canStart, false); assert(missing.dependencies.some(row => row.id === 'local-wheelhouse' && !row.available))
     // A sparse metadata-only input checks the copy budget without allocating a giant payload.
