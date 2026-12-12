@@ -1,33 +1,56 @@
 # dsh-localinfer · LocalInfer
 
-DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninfer、llama.cpp、Basalt、SGLang、vLLM 和单机 TensorFold。TensorFold 双机方案通过部署控制器管理镜像、模型与集群端点。
+[简体中文](README.zh-CN.md)
 
-## 安装和首次使用
+LocalInfer is a native DSH plugin for managing inference models and deployments. It can host Radiance, Avalon, Ninfer, llama.cpp, Basalt, SGLang, vLLM, and single-node TensorFold locally. A separate deployment controller manages images, models, and cluster endpoints for two-node TensorFold deployments. The LocalInfer panel is available in English and Simplified Chinese.
 
-Linux、macOS 和 Windows 共用同一份 LocalInfer 插件包。插件加载后按宿主平台和架构选择本机推理运行时。要安装插件，在本项目目录运行 `npm run --silent pack:release -- .`，然后通过 DSH 安装生成的包。打包命令会输出文件名和 SHA‑256。将下方的路径换成实际文件路径，将 `desktop` 换成要安装的 DSH profile 名称。
+## Quickstart
+
+### Install from GitHub
+
+With DSH installed, run this command to install the plugin from the GitHub `main` branch into the `desktop` profile.
+
+```sh
+dsh plugin --profile desktop add git+https://github.com/Yuanhang2024/dsh-localinfer.git#main
+```
+
+Open DSH Desktop once to initialize its profile, then fully quit it before running the command. Replace `desktop` with `web` if you use the `web` profile. Reopen that profile and select **LocalInfer**. The panel follows DSH’s interface language. It displays Simplified Chinese for Chinese locales and English for the other locales.
+
+### Install from a release or a local tarball
+
+The same LocalInfer plugin package works on Linux, macOS, and Windows. LocalInfer selects runtime options for the host platform and architecture. For a tagged release, download the `.tgz` published for that tag. [GitHub Releases](https://github.com/Yuanhang2024/dsh-localinfer/releases)
+
+To package the current source, run this command from the LocalInfer checkout. It prints the archive name and SHA-256 digest.
 
 ```sh
 npm run --silent pack:release -- .
+```
+
+Install the archive using its absolute path and your DSH profile name.
+
+```sh
 dsh plugin --profile desktop add /absolute/path/dsh-localinfer-0.6.0.tgz
 ```
 
-打开该 profile 的 LocalInfer 面板。有可用的 OpenAI 兼容服务时，点击「连接已有服务」，填写服务地址和所需密钥，发现服务模型后选定模型 ID。这个入口只需要 DSH 和能够访问的服务端点。
+### First use
 
-从公开仓库下载权重时，在「模型库」点击「链接下载」，粘贴 Hugging Face 或 ModelScope 的仓库链接或文件链接。预览会固定仓库修订并显示文件清单和总大小，确认后开始下载。默认允许 IPv4 + IPv6。选择「仅 IPv6」时，元数据请求、文件传输和重定向均要求公网原生 IPv6。下载可以暂停和续传，完成后可从任务中导入识别到的模型。
+Open the LocalInfer panel in that profile. To connect an existing OpenAI-compatible service, enter its address and API key if required, then choose a model ID from the discovered models. This setup requires DSH and a reachable service endpoint.
 
-首次下载权重、安装运行时或编译运行时时，填写本机绝对路径作为「托管目录」。保存和预览阶段记录路径，任务启动后按需创建目录。权重存放在 `weights/`，安装包和构建产物存放在 `runtimes/`。
+To download weights, open the model library and paste a Hugging Face or ModelScope repository or file URL into the link download form. The preview pins the repository revision and lists files and total size. Review it before starting the download. Downloads use IPv4 and IPv6 by default. IPv6-only mode requires public native IPv6 for metadata requests, file transfers, and redirects. You can pause and resume downloads, then import recognized models from a completed task.
 
-使用本机权重时，在设置中登记已解压的引擎目录或可执行文件，再选择模型与引擎。若已安装 llama.cpp，可以在运行时导入表单点击「查找本机 llama-server」。它优先查找 PATH，然后检查当前平台的 Homebrew 或 WinGet 标准位置，也会查找 LM Studio 已安装的兼容独立服务程序。选用候选路径后即可登记。登记会检查可执行文件的操作系统和架构，并运行 CLI 探测。macOS 可登记含本机架构的 Mach-O 单架构或通用二进制。Windows 支持识别 PE 可执行文件，从常见的 Release 和 Python `Scripts` 目录查找入口。
+Before your first weight download, runtime installation, or runtime build, set an absolute local path as the managed directory. Saving settings or previewing a plan records the path. LocalInfer creates directories as needed when a task starts. Weights go in `weights/`. Archives and build output go in `runtimes/`.
 
-如果运行时的动态库放在独立目录，可在运行时登记中填写「额外动态库目录」。CLI 探测和模型进程会优先使用这些目录。Linux 使用 `LD_LIBRARY_PATH`，macOS 使用 `DYLD_LIBRARY_PATH`，Windows 使用子进程的 `PATH`。
+To use local weights, register an unpacked engine directory or executable in Settings, then select the model and engine. The runtime import form can search for an installed `llama-server`. It checks `PATH` first, then the platform's standard Homebrew or WinGet locations and compatible standalone servers installed by LM Studio. Select a result to register it. Registration checks the executable's OS and architecture and probes its CLI. macOS supports single-architecture and universal Mach-O binaries that include the host architecture. Windows recognizes PE executables and looks for entry points in common Release and Python `Scripts` directories.
 
-空工作区首次手动导入模型时默认选择 llama.cpp。如果所选后端缺少就绪的运行时，可从导入表单打开「安装或编译引擎」。登记运行时后，点击「继续导入模型」返回已填写的表单。
+If the runtime keeps its shared libraries in separate directories, add those directories during registration. They take precedence for CLI probes and model processes through `LD_LIBRARY_PATH` on Linux, `DYLD_LIBRARY_PATH` on macOS, and the child process's `PATH` on Windows.
 
-导入本机权重时，如果该后端只有一个就绪的运行时，且未设置可用的全局默认路径，新模型配置会自动绑定该运行时。有多个就绪候选时，可在导入表单中选择本次登记要使用的运行时。服务端口留空时，LocalInfer 会在登记时向系统申请一个空闲端口并保存。需要固定端口时，可填写 1024–65535 之间的端口号。
+The first manual import in an empty workspace defaults to llama.cpp. If the selected backend has no ready runtime, you can install or build one from the import form. After registration, resume the import to return to the form with your entries intact.
 
-登记 llama.cpp 或 Avalon 的 GGUF 时，默认选择「CPU 起步」，按运行时声明的参数关闭 GPU 卸载，并以 4096 token 和模型原生上限中较小的值设置上下文。选择「引擎默认」可采用运行时的设备选择和上下文策略。「启动参数」中的显式值优先。也可以在设置中添加模型目录后选择「预览扫描」或「扫描并登记」。批量登记会先为新模型分别申请空闲端口，再一次保存配置。新登记的 GGUF 会按可用的参数生成起步配置。直接导入按编号命名的分片 GGUF 时，LocalInfer 会先核对同目录的整组分片，再登记首片路径。
+If a backend has one ready runtime and no usable global default path, LocalInfer binds the new model to that runtime. If there are several candidates, select one during import. Leave the port blank to have LocalInfer request an available port from the OS and save it at registration. For a fixed port, enter a value from 1024 to 65535.
 
-新配置将数据保存在当前 DSH profile 的 `localinfer` 子目录，并为本机网关自动分配端口。网关优先监听 `::1`。系统无法监听 IPv6 环回地址时，网关使用 `127.0.0.1`。对端 SSH 和双机部署控制器的权重传输使用 IPv6。由早期版本升级时，可以在 profile 的 Cordis 补丁中将 `dataDir` 指向原有数据目录。双机部署控制器也通过该补丁启用。
+GGUF imports for llama.cpp or Avalon default to a CPU-first configuration. LocalInfer uses the runtime's supported options to disable GPU offloading and sets context to the smaller of 4096 tokens and the model's native limit. Choose the engine defaults to use the runtime's device and context settings. Explicit launch arguments take precedence. You can also add model directories in Settings and preview a scan or register models in bulk. Bulk registration requests an available port for each new model before saving the configurations together. It generates initial GGUF settings from the runtime's available options. When importing numbered GGUF shards directly, LocalInfer verifies the complete set in the directory and registers the first shard's path.
+
+New installations store data in the `localinfer` subdirectory of the active DSH profile and assign a gateway port automatically. The gateway listens on `::1` when available and uses `127.0.0.1` when the host cannot bind IPv6 loopback. Peer SSH connections and two-node deployment controller weight transfers use IPv6. When upgrading, you can point `dataDir` to an existing directory in the profile's Cordis patch. Use the same patch to enable the two-node deployment controller.
 
 ```yaml
 - id: localinfer-studio
@@ -36,62 +59,60 @@ dsh plugin --profile desktop add /absolute/path/dsh-localinfer-0.6.0.tgz
     deploymentRoot: /absolute/path/to/deployment-checkout
 ```
 
-`dataDir` 可省略。`deploymentRoot` 需包含部署控制器和清单。已有本地运行时导入清单可用 `runtimeImportsPath` 配置。默认由用户管理子代理模型权限，管理员可用 `allowLoadedSubagents: true` 显式开启已加载路由的自动登记。
+`dataDir` is optional. `deploymentRoot` must contain the deployment controller and its manifest. Use `runtimeImportsPath` to load an existing local runtime import manifest. Users manage subagent model permissions by default. An administrator can set `allowLoadedSubagents: true` to register loaded routes automatically.
 
-## 开发与验证
+## Development and verification
 
-运行 `npm test` 执行核心测试，运行 `npm run check:package` 核对发行包内容。`npm run test:install` 验证实际打包安装和首次推理。DSH 宿主集成和外部部署控制器也有单独的验证命令。 [贡献指南](CONTRIBUTING.md) · [源码来源](PROVENANCE.md)
+Run `npm test` for the core tests, `npm run check:package` to check the release package contents, and `npm run test:install` to verify a packaged installation and first inference. The contributing guide covers separate checks for DSH host integration and the external deployment controller. [Contributing guide](CONTRIBUTING.md) · [Source provenance](PROVENANCE.md)
 
-## 部署控制器
+## Deployment controller
 
-部署页按服务端返回的有效计划动态列出模型。当前仓库、revision、量化、引擎版本、镜像、端口和上下文来自有效计划及实际控制器选择；计划来源和更新时间可以展开查看。
+The deployment page lists models from the effective plan returned by the server. The plan and the controller's active selections determine the current repository, revision, quantization, engine version, image, ports, and context. Expand plan details to see the source and last update time.
 
-每条路线分别显示以下事实：
+- **Current endpoint probe** shows the time, source, online status, and model identity from the latest check. Use this probe to check whether an endpoint is currently running.
+- **Runtime and production binding** shows installation, selection, production binding, and full-model acceptance for the version in use. Select an installed candidate explicitly to make it the default.
+- **File readiness** shows current file presence and integrity checks alongside dated SHA-256 verification records.
+- **Independent benchmarks** record the version, context, concurrency, and evidence source separately from production endpoint status.
+- **History** preserves older engines, retired models, and prior acceptance results. The controller provides the available actions and their blocking reasons.
 
-- **当前运行探测**：最近端点检查的时间、来源、在线状态和模型身份；历史验收通过不等于当前运行。
-- **运行时与生产绑定**：是否安装、是否选定、是否完成生产绑定，以及该版本是否有整模型验收。已安装候选不会自动成为默认运行时。
-- **文件准备**：当前文件存在与完整性检查，以及带日期的历史 SHA-256 核验记录。
-- **独立基准**：对应的版本、上下文、并发及证据来源，和当前生产端点分开呈现。
-- **历史记录**：旧引擎、已退役模型与旧验收仅保留在历史详情；操作按钮遵循当前控制器的动作列表与阻塞原因。
+## Models and runtimes
 
-## 模型与运行时
+Model cards appear in two columns by backend and in the pinned area. Pin a card to keep it accessible across backends. Pinned cards show the engine and let you start or stop the model.
 
-各引擎分类和置顶区使用两列模型卡。点选卡片的图钉可跨引擎置顶。置顶卡显示引擎，并可直接启动或停止该模型。
+Manage scan directories, engine visibility, installations, and removals in Settings. The model directory search can add accessible default directories for LM Studio, Hugging Face, and GPT4All. Add custom directories manually, then review what the scan recognized before registering complete models. Scans use file containers, shards, directories, and model metadata to identify candidate backends. When removing an engine package, you can keep the weights or review eligible model files linked to the engine and remove them with it. [GPT4All default directories](https://github.com/nomic-ai/gpt4all/wiki/Frequently-Asked-Questions#where-are-the-default-directories-for-models-and-settings)
 
-「设置」集中管理模型扫描目录、引擎显示、安装和删除。在「模型扫描目录」点击「查找已有模型目录」，可把本机可访问的 LM Studio、Hugging Face 和 GPT4All 默认模型目录添加到待选目录。填写或选用目录后，可以先检查识别结果，再登记完整的模型。扫描会按文件容器、分片、所属目录和模型元数据识别后端候选。删除引擎包时可以保留权重，或者核对可删除的绑定模型文件后一起移除。GPT4All 自定义了模型目录时，可在这里手动填写该路径。 [GPT4All 默认目录](https://github.com/nomic-ai/gpt4all/wiki/Frequently-Asked-Questions#where-are-the-default-directories-for-models-and-settings)
+Model import and editing show candidate backends and registered runtimes based on detected file formats. Paste an earlier launch command or argv JSON, or read a saved run record. Review the detected engine, weights, draft model, and options before applying them to the current configuration and saving it.
 
-导入和编辑模型时可按实测文件格式查看候选后端及已登记运行时。可粘贴历史启动命令或 argv JSON，或者读取已保存的运行记录。核对识别到的引擎、权重、草稿与参数后，可应用到当前草稿并保存。
+Expand the launch script below the current model and resource usage at the top of the workspace to edit the final command. Parse the command to update the form values. Save a preset to keep both the command and form values, and restore a preset to reapply both. LocalInfer fills authentication placeholders at runtime.
 
-选中模型后，在工作区顶部的「当前模型」和「资源占用」下方展开「启动脚本」，即可编辑最终命令。单击「解析并同步参数」回填可视值。通过「保存预设」保存命令和可视设置，通过「恢复预设」同时还原两者。命令中的认证占位符在运行时由 LocalInfer 填入。
+Qwen4 SC117 offers BF16 and Q8_0 Engram tables for GGUF and built-in BF16, Q8_0, and IQ4_NL table configurations for Basalt. Select an Engram table after choosing the model, or enter the absolute path to a compatible local GGUF table. Basalt creates a separate cached model package the first time it uses an external table.
 
-Qwen4 SC117 提供 GGUF 的 BF16／Q8_0 Engram 和 Basalt 的 BF16／Q8_0／IQ4_NL 内置表组合。选中模型后可以从 Engram 下拉框选表，也可以填写兼容的本机 GGUF 表的绝对路径。Basalt 首次搭配外置表时会生成独立的缓存模型包。
+The management view on model and runtime cards lists paths, sizes, and which files can be removed. Review files and their associated configurations before removing them. If deleting the main weights or a required shard, you can archive or permanently delete the affected configurations. The model library supports removing archived configuration records individually or in bulk. A Basalt cache built for an external table appears on its model card. Managed runtime packages carry a local registration marker. If you remove one, its runtime registration shows it as unavailable.
 
-模型卡和运行时卡上的「管理」会显示路径、大小和删除资格。删除前可以核对所选文件及其关联配置。删除主权重或必需分片时，可归档或永久删除受影响的模型配置。模型库的「已归档模型配置」支持单项和批量删除配置记录。Basalt 为外置表构建的合包缓存也列在对应模型卡下。受管运行时包带有本地登记标记，移除时会在运行时登记中显示为不可用。
+- **Ninfer** supports `.ninfer` files, KVMem/ActKV, speculative decoding, and the local GB10 port. It manages dense and MoE runtimes separately.
+- **llama.cpp** supports GGUF and shards, MTP/DFlash/N-gram, custom runtimes, and the original dual-Spark RPC deployment. RPC and TensorFold TP2 are separate deployment paths.
+- **Avalon** uses the official dedicated llama.cpp fork server and a separate runtime. LocalInfer checks model and hardware compatibility independently.
+- **Radiance** uses StillDeadcode's official project and its plugin directory. Its documented paths cover AMD HIP and listed CPU configurations. Native NVIDIA GB10 support requires separate verification.
+- **SGLang and vLLM** each use a private Python environment, a fixed official serving module, and a complete local model directory.
+- **TensorFold** single-node configurations use a verified native runtime and a complete local MLX or EXL3 directory. DFlash2 can use a local draft directory. Existing two-node deployments use verified endpoints from the deployment controller.
 
-- **Ninfer**：保留 `.ninfer`、KVMem/ActKV、投机解码及本机 GB10 定制移植，dense 与 MoE 运行时分别管理。
-- **llama.cpp**：保留 GGUF/分片、MTP/DFlash/N-gram、自定义运行时和原双 Spark RPC；RPC 与 TensorFold TP2 是不同部署路线。
-- **Avalon**：使用官方专用 llama.cpp 分支服务器及独立运行时，模型和硬件兼容性分别核验。
-- **Radiance**：使用官方 StillDeadcode 项目及其插件目录。官方 AMD HIP／列出的 CPU 路径不表示 NVIDIA GB10 原生支持。
-- **SGLang / vLLM**：绑定各自的私有 Python 环境和固定官方服务模块，读取本机完整的模型目录。
-- **TensorFold**：单机配置绑定已验证的原生运行时和完整的本机 MLX 或 EXL3 目录，DFlash2 可选用本机草稿目录。已有双机部署使用部署控制器提供的已验证端点。
+The model library groups models by their actual backend. The file library distinguishes missing shards, auxiliary files, draft models, and vision projectors. LocalInfer checks `/v1/models` and the chosen model ID before importing an existing service. The external service keeps running after you disconnect. Unsaved edits survive view changes and polling. Loaded processes keep using the configuration captured at load time.
 
-模型库按实际后端分类，文件库保留缺片、辅助文件、草稿和视觉投影器的区别。导入已有服务前检查 `/v1/models` 与所选模型 ID。断开后，外部服务继续运行。未保存修改会在切换和轮询后保留，已加载进程继续使用其加载快照。
+When editing a saved service address, changing its scheme, host, or port requires re-entering or explicitly clearing the API key. Editing just the path on the same origin keeps the original key. Changing an SSH node's connection identity also requires you to re-enter or clear the existing key. Active connections keep the address and key they loaded with until you reconnect.
 
-编辑已保存的服务地址时，修改协议、主机或端口需要填写密钥或明确清除。修改同源 URL 的路径会保留原密钥。SSH 节点更换连接身份时同样需要处理已有密钥。已有连接使用加载时的地址和密钥，重新连接后才采用新配置。
+By default, LocalInfer derives a dedicated engine credential for each managed local model. DSH and API clients use a separate gateway key. llama.cpp and Avalon runtimes that pass CLI verification for `--api-key-file` can read the engine key through an inherited read-only descriptor. Linux uses `/proc/self/fd`. macOS and other systems with the interface can use `/dev/fd`. LocalInfer unlinks the key file before launching the process.
 
-LocalInfer 为每个默认托管的本地模型派生专用引擎凭据。DSH 和 API 客户端通过独立的网关密钥访问模型。经 CLI 验证支持 `--api-key-file` 的 llama.cpp 和 Avalon 可从继承的只读描述符读取密钥，Linux 使用 `/proc/self/fd`，macOS 等具备相应接口的系统可使用 `/dev/fd`。LocalInfer 在启动进程前解除该文件的目录链接。
+If descriptors are unavailable, the runtime reads its credential from a private temporary file for that launch. On Windows, LocalInfer sets directory access controls before writing the file. Cleanup runs when the engine passes an authenticated readiness check, fails to start, or exits. Launch previews show an authentication placeholder.
 
-无法使用描述符时，运行时从本次启动的私有临时文件读取密钥。Windows 先设置目录访问控制，再写入文件。引擎通过已认证的就绪检查后会触发清理，进程启动失败或退出时也会清理。启动预览显示认证占位符。
+Archive missing or retired local configurations to keep their original IDs, paths, reasons, and receipts. Archiving preserves weights, runtimes, and past sessions. For a missing configuration, LocalInfer requires confirmation of why it is missing before reporting authorization to delete. Newly installed runtimes start as candidates. LocalInfer keeps old IDs, pinned paths, and verified builds.
 
-缺失或退役的本地配置可归档，原 id、路径、原因和回执保留在归档详情；归档不删除权重、运行时或历史会话。缺失原因未确认的配置不会被描述为已授权删除。新安装的运行时先作为候选登记，旧 id、固定路径和已验证构建继续保留。
+## Remote directories over SSH
 
-## SSH 远端目录
+Add a node in the Nodes and Clusters view using its LAN IPv6 address or SSH alias. After probing, enter remote model and runtime directories as separate lists with one absolute path per line. Save the lists on the node, then scan and preview them. Select a compatible model and runtime on the same node to register them. Filter the model library by node. Remote cards support pinning, loading, stopping, and viewing registered paths. The icon next to the title identifies the node. Register the same pair again to set a new context window for the next load. GGUF models that require a separate Engram table prompt for its path.
 
-在「节点 / 集群」按局域网 IPv6 地址或 SSH 别名添加节点。探测后展开「扫描远端目录」，分别填入模型目录和运行时目录，每行一个远端绝对路径。点击「保存目录」会将两组路径保存在该节点上。点击「扫描并预览」后，在同一节点选择兼容的模型与运行时再登记。模型库可按节点筛选。远端卡片支持置顶、加载、停止和查看登记路径，标题旁的图标显示所属节点。重新登记同一组合时，可填写新的上下文窗口供下次加载使用。需要独立 Engram 的 GGUF 会提示填写对应文件路径。
+An SSH model's launch script is generated by the remote agent from the node's directories, runtime CLI, and form values. Edit and parse tuning options back into the form, or save and restore presets. Paths, listen addresses, and authentication placeholders come from the registered binding. The agent reports whether it supports script previews during probing. After updating an older agent, probe it again to enable the preview.
 
-点开 SSH 模型的「启动脚本」，Agent 会按该节点的目录、运行时 CLI 和界面参数生成命令。可以编辑调优参数并解析回界面，也可以保存和恢复预设。路径、监听地址和认证占位符沿用已登记的绑定。Agent 通过探测报告脚本预览能力。更新旧 Agent 后重新探测即可启用此入口。
-
-也可以在终端直接用 SSH 启动。下例使用支持 `--api-key-file` 的 llama.cpp，运行时、权重和密钥文件都指向 `fd42:10::20` 上的路径。
+You can also launch a service over SSH from a terminal. This example uses a llama.cpp build that supports `--api-key-file`. The executable, weights, and key file are on `fd42:10::20`.
 
 ```sh
 ssh -6 -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
@@ -99,65 +120,73 @@ ssh -6 -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=
   'exec /opt/llama/bin/llama-server --model /srv/models/model.gguf --alias remote-model --host ::1 --port 19100 --ctx-size 4096 --parallel 1 --offline --api-key-file /srv/private/inference.key'
 ```
 
-保持 SSH 会话打开即可从本机 `http://[::1]:29100/v1` 调用。已有的手动启动服务也可通过「连接已有服务」登记。
+Keep the SSH session open and connect to `http://[::1]:29100/v1` locally. Use the existing-service option to register a service launched this way.
 
-代理扫描文件元数据，在启动前检查模型文件和运行时的服务能力。远端分片 GGUF 会按首片的编号格式核对整组文件，启动时缺片会提示编号及预期文件名。沿用登记时的上下文配置启动时，Agent 会核对当前模型文件声明的上限，并在超出时提示需要调低的参数。目前支持远端托管 llama.cpp、Avalon、Ninfer 和原生 TensorFold。模型监听对端 `::1`，本机通过 IPv6 SSH 隧道转发推理请求。可从模型卡启动、试运行和停止，也可在 DSH 的模型选择器中使用已加载模型。打开模型的「运行日志」可查看 Agent 核对的进程状态、PID 和最近 80 行远端引擎日志，含启动失败时留下的输出。启动期间，LocalInfer 会在就绪检查失败后向 Agent 核对进程。确认引擎已退出时，界面会结束加载并提示原因。本机隧道会随之关闭。LocalInfer 也会定期核对已加载的远端进程。Agent 确认进程停止后，模型会退出可用列表，本机隧道也会关闭。
+The agent scans file metadata and checks the model files and runtime serving capabilities before launch. For a sharded GGUF, it uses the first shard's naming pattern to verify the set and reports missing shard numbers and expected file names. Before launching with a saved context setting, it checks the current model's limit and reports which setting to lower if it exceeds that limit. Remote hosting supports llama.cpp, Avalon, Ninfer, and native TensorFold. The model listens on the remote node's `::1`, and an IPv6 SSH tunnel forwards inference requests. Start, test, or stop the model from its card. Loaded models are available in the DSH model picker.
 
-若 Agent 报告远端 `[::1]` 端口不可用，展开模型的「部署参数 → 远端模型与服务」，填写对端可用的「远端服务端口」并保存。端口范围为 1024–65535。模型运行时可保存新值，下一次加载开始使用新端口。已发布的模型换端口重新加载后，可通过「调整发布模型」批准新的推理目标。
+The model's run log shows agent-verified process state, PID, and the last 80 lines of remote engine output, including output from failed launches. When a readiness check fails during startup, LocalInfer asks the agent to verify the process. If the engine exited, LocalInfer reports the reason, ends loading, and closes the tunnel. LocalInfer also checks loaded remote processes periodically. When the agent confirms an exit, LocalInfer removes the model from the available list and closes the local tunnel.
 
-新节点需要在同一目录安装插件的 [lib](lib/) 和 [包声明](package.json)。将节点的代理路径设为 [cluster-agent.mjs](lib/cluster-agent.mjs)，再设置远端账号可写的受管状态目录。若远端的 Node.js 未加入 `PATH`，在节点设置中填写其绝对路径。SSH 使用节点的主机别名和密钥配置，并校验已登记的主机密钥。Windows 宿主使用系统 OpenSSH 的 `-W` 转发，本机监听限制在 IPv6 环回。每次就绪探测会计入建立 SSH 连接所需的时间，探测仍受模型启动超时限制。Linux 和 macOS 使用 OpenSSH 控制连接。SSH 明确报告主机密钥、公钥认证或转发授权错误时，模型卡会提示原因。控制连接会报告服务端的转发拒绝，远端端口暂未监听时可继续探测。启动阶段会尝试停止本次拉起的远端引擎。已加载的模型会从可用列表撤下，已开始的推理可以完成。响应结束后可停止或重新启动远端模型。
+If the agent reports that the remote `[::1]` port is unavailable, open the model's deployment settings and save an available remote service port from 1024 to 65535. Changes saved while a model is running take effect on its next load. If the model is published, update the published model selection after reloading to approve the new inference target.
 
-## 对外推理 API
+For a new node, copy the plugin's `lib/` directory and its package manifest into the same directory on the remote host. Point the agent path at `lib/cluster-agent.mjs` and select a managed state directory writable by the remote account. If Node.js is outside `PATH` on the node, enter its absolute path in the node settings. [Runtime files](lib/) · [Package manifest](package.json) · [Agent entry point](lib/cluster-agent.mjs)
 
-先在 LocalInfer 加载要发布的模型，再到「设置 → 对外推理 API」选择模型。从本机网卡地址中选取监听 IP，或直接填写。列表优先显示 IPv6，并标出环回网卡。填写端口以及 TLS 证书和私钥的本机绝对路径。端口可填 `0` 自动分配。证书需匹配客户端使用的地址或域名，并由客户端信任。
+SSH uses the node's host alias and key configuration and verifies the registered host key. Windows uses system OpenSSH `-W` forwarding and limits local listening to IPv6 loopback. Its readiness probes include SSH connection time and run within the model's startup timeout. Linux and macOS use an OpenSSH control connection. Model cards report host key, public-key authentication, and forwarding authorization errors reported by SSH. The control connection reports forwarding denials from the server and can continue probing when the remote port is not yet listening. If startup fails, LocalInfer attempts to stop the remote engine it launched. For a loaded model affected by a connection error, LocalInfer removes it from the available list. A request already in progress can finish, after which you can stop or restart the remote model.
 
-启动发布和重载证书时，LocalInfer 都会检查有效期和客户端地址对应的主题备用名称。按 IP 访问时，证书需包含该 IP。证书签给域名时，可填写「客户端域名」，让该域名解析到客户端可访问的监听 IP。面板会以该域名、实际端口和 `/v1` 生成客户端地址。
+## External inference API
 
-填写证书和私钥后，可点击「检查证书」。LocalInfer 会核对 PEM、私钥配对、有效期和客户端使用的域名或 IP，并显示过期时间。检查可在选择模型和启动监听前完成。客户端需要信任该证书链。
+Load the models you want to publish, then select them in the external inference API settings. Enter a listen IP or choose an address assigned to a local interface. The list shows IPv6 addresses first and identifies loopback interfaces. Enter the port and absolute paths to the TLS certificate and private key. Use port `0` to assign a free port automatically. Clients must trust the certificate and use an address or domain it covers.
 
-启动后，面板显示 HTTPS 的 `/v1` 基础地址和本次发布的 API 密钥。客户端将密钥放在 `Authorization: Bearer ...` 中。可用路由包括 `/v1/models`、`/v1/models/{id}`、`/v1/chat/completions`、`/v1/completions`、`/v1/responses` 和 `/v1/embeddings`。推理能力取决于所选运行时和模型。本机与对外网关都支持将向量请求转发到可用的上游。llama.cpp 本机运行时可在启动参数中启用 `embeddings`。
+At startup and on certificate reload, LocalInfer checks the certificate's validity period and subject alternative names for the client address. Include the IP address as a subject alternative name for IP-based access. For a domain certificate, enter the client domain and have it resolve to the listen IP that clients can reach. The panel builds the client URL from the domain, actual port, and `/v1` path.
 
-每次发布会绑定选定模型的文件路径、后端和实际推理目标。已有服务的绑定包含上游地址、模型标识和凭据。模型列表通过 LocalInfer 的配置 ID 列出仍可用的已发布模型。使用列表中的 ID 查询单个模型会返回同样的模型对象。创建时间未知时，`created` 为 `0`。重新加载同一绑定后可恢复调用。设置面板会显示每个选定模型当前是否可用。运行中的 API 可通过「调整发布模型」选择 1–128 个已加载的模型。应用时会批准勾选模型当前的推理目标，已有客户端继续使用当前地址和密钥。已获得模型租约的请求可以完成，之后转发的请求按新名单校验。
+Check the certificate before choosing a model or starting the listener. LocalInfer checks PEM encoding, the private key match, the validity period, and the client domain or IP, then displays the expiration time. Clients must trust the certificate chain.
 
-监控可用发布密钥调用 `GET /v1/health`。就绪检查沿用 `/v1/models` 的已加载绑定状态，返回 `availableModelCount` 和 `publishedModelCount`。至少有一个发布模型可用时返回 `200` 和 `ready`，全部不可用时返回 `503` 和 `unavailable`。
+Once published, the panel displays the HTTPS `/v1` base URL and a key for that publication. Clients send it in `Authorization: Bearer ...`. Routes include `/v1/models`, `/v1/models/{id}`, `/v1/chat/completions`, `/v1/completions`, `/v1/responses`, and `/v1/embeddings`. Capabilities depend on the selected runtime and model. Both local and external gateways can forward embedding requests to compatible upstreams. For a local llama.cpp runtime, enable `embeddings` in the launch options.
 
-发布接口每次最多接收 4 MiB JSON。超限时返回 `413 REQUEST_TOO_LARGE`，随后关闭该 HTTP 连接。可以在发布前将「并发请求上限」设为 1–64，留空使用 4。达到本地并发上限时，新推理请求返回 `429` 和 `Retry-After: 1`，提示客户端至少等 1 秒再试。上游返回 `429` 时，网关会把有效的 `Retry-After` 秒数或 HTTP 日期统一转成整数秒。获准跨域调用的浏览器也可读取该响应头。媒体 URL 须为内嵌的 `data:` 数据。
+Publishing binds each selected model to its file paths, backend, and actual inference target. For an existing service, the binding includes its upstream address, model ID, and credentials. The model list exposes still-available published models by LocalInfer configuration ID. A lookup by that ID returns the same model object. If the creation time is unknown, `created` is `0`. Reload the same binding to restore access. The settings panel shows each selected model's current availability.
 
-发布面板显示当前处理中、成功、失败和并发拒绝的请求数。计数范围是通过密钥认证的推理 POST 请求。完整发送的 2xx 响应计入成功，超出本地并发上限的请求计入并发拒绝，其余结果计入失败。计数保存在内存中，轮换密钥或重新加载证书时继续累计，每次启动发布时从零开始。
+While the API is running, update its model selection to include 1–128 loaded models. Applying it approves the selected models' current inference targets and keeps the endpoint and key in use. Requests that already acquired a model lease can finish. Later forwarding requests use the updated list.
 
-Web 应用跨域调用时，在发布前填写允许的浏览器来源，每行一个。来源由协议、主机和可选端口组成，例如 `https://chat.example.com`。留空时浏览器跨域预检不通过。白名单内的推理请求仍需在 `Authorization` 请求头提供 Bearer 密钥。
+Monitor readiness with `GET /v1/health` and the publishing key. It uses the same loaded binding status as `/v1/models` and returns `availableModelCount` and `publishedModelCount`. It reports `200` with `ready` when at least one published model is available and `503` with `unavailable` if none are available.
 
-运行中可以点击「轮换密钥」。确认后，使用旧密钥的新请求会收到 `401`，已通过认证的流式请求可以完成。客户端继续使用原 HTTPS 地址，并更新为面板本次显示的密钥。
+The API accepts up to 4 MiB of JSON per request. Larger requests receive `413 REQUEST_TOO_LARGE` and the HTTP connection closes. Before publishing, set a concurrency limit from 1 to 64 or leave it blank to use 4. Once the local limit is reached, new inference requests receive `429` and `Retry-After: 1`. The gateway converts an upstream `429` with a valid `Retry-After` in seconds or HTTP date format to an integer number of seconds. Approved cross-origin browser clients can read that header. Send media as inline `data:` URLs.
 
-将续期后的证书和私钥写入启动时指定的路径，然后点击「重新加载证书」。LocalInfer 会核对证书有效期及私钥匹配情况。校验通过后，新连接使用新证书。校验失败时，监听器继续使用已加载的证书。面板显示当前证书有效期。点击「停止 API」会校验面板显示的发布会话，再断开该入口上的连接。选择「等待请求完成后停止」会关闭新连接入口，并关闭尚未完成 TLS 握手的连接。仍在上传请求体的调用会收到 `503 PUBLISHED_API_STOPPING`。已经开始推理的请求最多有 10 秒发送完响应，随后关闭剩余连接。会话已更换时，面板会刷新状态，供你核对后再次点击。宿主重载后可重新发布并获得新密钥。
+The publishing panel counts active, successful, failed, and concurrency-rejected requests. It counts authenticated inference POST requests. A fully sent 2xx response counts as successful, a request over the local concurrency limit counts as rejected, and other outcomes count as failed. Counts live in memory and persist across key rotation and certificate reloads. Each new publication starts at zero.
 
-## 硬件与资源
+For cross-origin web apps, enter allowed browser origins before publishing with one origin per line. An origin includes its scheme, host, and optional port, as in `https://chat.example.com`. A blank list rejects cross-origin browser preflights. Allowed requests still require the Bearer key in the `Authorization` header.
 
-展示主机、CPU、GPU、驱动和工具链的实际探测信息。后端硬件兼容性、CLI 验证、源码构建条件和模型验收分别显示。
+Rotate the publishing key while the API is running. Once confirmed, new requests with the old key receive `401`, and authenticated streams already in progress can finish. Update clients with the new key shown in the panel. The HTTPS address stays the same.
 
-实测主图按物理资源池显示已用／可用。统一内存只有一个物理池；独立显存设备另列 GPU 池。进程 RSS 与 GPU 分配是可能重叠的归属参考，不与系统已用量相加。模型容量预算在独立计划区，详细 KV／工作区估算可展开；未报告的组件保持未知。
+To reload a renewed certificate, write it and the private key to the original paths and reload them from the panel. LocalInfer validates the certificate and key before serving the new certificate on new connections. If validation fails, the listener keeps its current certificate. The panel shows the validity period of the loaded certificate.
 
-## 官方运行时安装
+Stopping the API checks that the displayed publishing session is current before closing its connections. To let inference requests finish, choose the option to stop after processing requests. The listener then closes to new connections and drops connections still in the TLS handshake. Requests still uploading their bodies receive `503 PUBLISHED_API_STOPPING`. Inference already in progress has up to 10 seconds to finish sending its response before remaining connections close. If the session has changed, review the refreshed status and stop it again. After a host reload, publish again to get a new key.
 
-在「设置 → 安装或编译引擎」选择 llama.cpp 和「安装预编译版本」。LocalInfer 根据宿主平台和架构提供候选包，展示固定版本及 SHA‑256。点击「安装并登记」后，安装器先校验归档，再解包并验证可执行文件和服务 CLI。如果宿主在安装成功后、登记完成前重启，下次加载会继续这次已选择的登记。运行时登记与任务的完成回执一起保存。任务历史写入失败时，面板会以已保存的登记为准。重新加载后也会保留用户后来移除登记的结果。
+## Hardware and resources
 
-Windows x64 和 ARM64 可选 `b12977` CPU ZIP。macOS Intel 和 Apple Silicon 使用 `b12977` tar.gz，要求 macOS 13.3 及以上。Apple Silicon 包带有上游提供的 Metal 库。llama.cpp 预编译包由插件使用 Node.js 校验和解包。联网下载使用 curl。 [llama.cpp b12977](https://github.com/ggml-org/llama.cpp/releases/tag/b12977)
+The hardware view reports detected host, CPU, GPU, driver, and toolchain details. It tracks backend hardware compatibility, CLI verification, source build prerequisites, and model acceptance separately.
 
-这四个包仅通过 IPv6 下载。官方站点在当前网络不可达时，可在「镜像来源」填写支持 IPv6 的 HTTPS 镜像前缀。两种来源均核对同一份官方 SHA‑256。
+The main chart shows used and available memory by physical pool. Unified memory uses one pool, while dedicated GPU memory has its own pool. Process RSS and GPU allocations can overlap, so the view reports them separately from system totals. The planning area shows model capacity budgets and expandable KV cache and workspace estimates. Components without measurements are marked unknown.
 
-手头已有 llama.cpp 官方归档时，可以选择「本机归档」，填写包含这些文件的目录。界面会列出所需文件名，并在计划中显示官方 SHA‑256。若所选版本需要引擎和配套动态库两份归档，请把两份都放在同一目录。安装器从该目录读取归档，在插件的管理目录中完成校验、解包和登记。重试安装同一版本时，可复用近期任务已校验的归档。选择「本机归档」时，安装器优先使用填写目录中可读的文件，缺失的文件可使用已校验副本。界面会标出可复用的文件和需要补齐的文件。所需归档已有完整的校验副本时，可留空目录并核对安装计划。所有归档都在解包前重新核对 SHA‑256。
+## Official runtime installation
 
-## 官方源码构建
+In Settings, open the engine installation and build panel, select llama.cpp, and choose a prebuilt version. LocalInfer lists compatible packages for the host platform and architecture with pinned versions and SHA-256 digests. Install and register to verify the archive, unpack it, and validate the executable and serving CLI. If the host restarts after installation succeeds and before registration finishes, LocalInfer resumes the chosen registration on its next load. Runtime registration is saved with a completion receipt. If writing task history fails, the panel uses the saved registration. If you remove the registration later, it stays removed after reload.
 
-六个源码后端支持本机 checkout，或固定 commit 与预期 SHA-256 的官方源码归档。先检查硬件、工具链、依赖和资源，再审阅计划、显式开始、查看日志或取消；成功产物需另行登记为运行时。
+Windows x64 and ARM64 can use the `b12977` CPU ZIP archives. Intel and Apple Silicon Macs use the `b12977` tar.gz archives and require macOS 13.3 or later. The Apple Silicon archive includes the upstream Metal libraries. LocalInfer uses Node.js to verify and unpack the archives and curl to download them. [llama.cpp b12977](https://github.com/ggml-org/llama.cpp/releases/tag/b12977)
 
-构建使用隔离输出目录或私有 Python 环境、有界并发和离线依赖，不覆盖已有可用引擎。Ninfer 上游、社区分支与本机 GB10 移植的 CUDA／架构要求不同，计划读取所选源码的实际开关。文件传输遵循服务端返回的网络政策；当前大文件 IPv6 规则与已授权小文件例外分别展示，不由界面扩大授权。
+Downloads for these four archives require IPv6. If the official site is unreachable from your network, enter an IPv6-capable HTTPS mirror prefix. LocalInfer checks both sources against the same official SHA-256 digests.
 
-引擎安装或源码构建的任务记录损坏时，LocalInfer 会保留原件并从空任务记录恢复。备份路径会写入运行日志。新任务保存成功后才进入执行队列。若提交时保存失败，修复存储问题后可重试仍在有效期内的计划。任务执行中无法保存进度时，界面会显示失败。取消任务仍会停止其进程。完成记录保存成功后才能登记运行时。
+If you already have official llama.cpp archives, choose the local archive option and enter their directory. The plan lists the required filenames and official SHA-256 digests. When a version requires separate engine and shared library archives, put both in the same directory. LocalInfer reads the archives there and verifies, unpacks, and registers the runtime in its managed directory. A retry of the same version can reuse verified archives from recent tasks. The installer first uses readable files in the supplied directory and fills in missing ones from verified copies. The panel shows which files it can reuse and which it still needs. You can leave the directory blank if verified copies are available for all required archives. Review the install plan before starting. LocalInfer rechecks every digest before unpacking.
 
-## GitHub 推荐配置
+## Official source builds
 
-在「设置」添加公开 GitHub 仓库，可指定分支、标签或提交，以及 JSON 清单在仓库中的位置。默认清单名为 `localinfer-recommendations.json`。检查会把清单固定到当次提交，并显示与本地模型的参数差异。保存会生成可在启动脚本中恢复的命名预设。
+Six source backends accept a local checkout or an official source archive with a pinned commit and expected SHA-256 digest. Check hardware, tools, dependencies, and resources, then review the plan and start the build. You can view logs and cancel the build. Register successful build output as a runtime separately.
+
+Builds use isolated output directories or private Python environments, bounded concurrency, and offline dependencies. Existing runtime installations remain available. Ninfer upstream, community forks, and the local GB10 port have different CUDA and architecture requirements. Build plans read the options from the selected source. File transfers follow the server's network policy. The UI shows the IPv6 rules for large files and any authorized exceptions for small files.
+
+If engine installation or build task history is corrupt, LocalInfer backs up the original, logs the backup path, and starts with an empty history. It queues new tasks after saving them. If saving a submission fails, fix the storage issue and retry while the plan is still valid. If it cannot save progress during a task, the panel reports failure. Canceling a task still stops its process. LocalInfer requires a saved completion record before registering the runtime.
+
+## Recommended configurations from GitHub
+
+Add a public GitHub repository in Settings. You can specify a branch, tag, or commit and the JSON manifest's path in the repository. The default manifest is `localinfer-recommendations.json`. Checking it pins the manifest to the resolved commit and shows differences from the local model's settings. Saving creates a named preset you can restore in the launch script.
 
 ```json
 {
@@ -174,12 +203,12 @@ Windows x64 和 ARM64 可选 `b12977` CPU ZIP。macOS Intel 和 Apple Silicon �
 }
 ```
 
-匹配条件还可指定 `modelId`。清单中的选项需为该后端支持的数值、布尔或枚举型推理参数。
+The match can also specify `modelId`. Options must be numeric, boolean, or enum inference settings that the backend supports.
 
-## 主会话、子代理与兼容
+## Sessions, subagents, and compatibility
 
-已加载或验证并连接的模型使用 `localinfer/<模型ID>` 注册到原生 **LocalInfer · 本地模型**。主会话与子代理读取同一目录。`localinfer_models` 返回精确路由和调用会话的子代理授权。自动追加精确允许列表只在原生模型选择功能启用时执行，新授权适用于新会话，历史会话保留已捕获的策略。
+Loaded models and external models verified and connected through LocalInfer register with the native **LocalInfer · Local models** provider as `localinfer/<model-id>`. Main sessions and subagents read the same catalog. `localinfer_models` returns exact routes and subagent permissions for the calling session. LocalInfer automatically adds exact routes to the allowlist only when native model selection is enabled. New grants apply to new sessions. Existing sessions keep the policy captured when they started.
 
-插件按 DSH 提供的服务和方法启用原生供应商、模型发现工具与子代理试运行。管理 API 仅接受本机环回请求，并使用 DSH 连接服务验证操作会话。缺少该授权接口的宿主沿用原来的模型目录 RPC 验证。宿主提供连接授权时，缺少原生供应商接口的聊天试运行可走 LocalInfer 的模型路由。
+LocalInfer enables native provider registration, model discovery tools, and subagent test runs based on the services and methods available in DSH. The management API accepts local loopback requests and uses DSH's connection service to authorize the session. Hosts without that authorization interface use the previous model catalog RPC checks. If the host provides connection authorization and lacks the native provider interface, chat test runs can use LocalInfer's model routes.
 
-包、模块和主面板 id 为 `dsh-localinfer`，API 为 `/plugins/dsh-localinfer`。旧 `/plugins/dsh-ninfer`、`ninfer` 供应商和旧主面板选择继续兼容。网关实际地址可在 `/plugins/dsh-localinfer/status` 的 `gateway.baseURL` 字段查看。
+The package, module, and main panel ID is `dsh-localinfer`, and the API is `/plugins/dsh-localinfer`. The previous `/plugins/dsh-ninfer` API path, `ninfer` provider, and legacy panel selection remain compatible. Find the actual gateway address in `gateway.baseURL` at `/plugins/dsh-localinfer/status`.

@@ -498,13 +498,75 @@ test('native registrations are keyed correctly and disposal removes CSS, timers 
   assert.equal(registrations[0].options.key, 'dsh-localinfer');
   assert.equal(registrations[1].options.key, 'dsh-ninfer', 'legacy panel selection remains renderable without adding a second sidebar entry');
   assert.equal(registrations[0].options.key, registrations[2].options.id);
-  assert.equal(registrations[2].options.label, '本地推理 · LocalInfer');
+  assert.equal(registrations[2].options.label, 'LocalInfer');
   assert.ok(api.timers.size > 0);
   for (const dispose of effects.reverse()) if (typeof dispose === 'function') dispose();
   await flush();
   assert.equal(links.length, 0);
   assert.equal(api.timers.size, 0);
   assert.equal(selected, undefined);
+});
+
+test('DSH language changes repaint LocalInfer without dropping unsaved parameters', async () => {
+  const api = backend();
+  const english = JSON.parse(await readFile(new URL('../lib/locale-en.json', import.meta.url), 'utf8'));
+  api.handlers.set('/locale/en', () => reply(english));
+  let languageChanged;
+  const document = {
+    documentElement: { lang: 'zh-CN' },
+    createElement() { return { setAttribute() {}, remove() {} }; },
+    head: { appendChild() {} },
+  };
+  class LanguageObserver {
+    constructor(listener) { languageChanged = listener; }
+    observe(target, options) {
+      assert.equal(target, document.documentElement);
+      assert.deepEqual(json(options), { attributes: true, attributeFilter: ['lang'] });
+    }
+    disconnect() { languageChanged = undefined; }
+  }
+  const effects = [];
+  const { exports, render } = load({ document, MutationObserver: LanguageObserver, fetch: api.runtime.fetch,
+    setTimeout: api.runtime.setTimeout, clearTimeout: api.runtime.clearTimeout });
+  let panel;
+  exports.apply({
+    effect(callback) { effects.push(callback()); },
+    slots: {
+      inject(_name, callback) { effects.push(callback()); },
+      register(options, Component) { if (options.key === exports.PANEL_ID) panel = Component; return () => {}; },
+    },
+  });
+  try {
+    await flush();
+    const view = () => render(panel());
+    const field = (tree) => element(tree, (node) => node.props.id === 'ninfer-option-threads');
+    const settings = (tree) => strings(element(tree, (node) => node.props.id === 'ninfer-tab-settings'));
+    const chineseView = view();
+    assert.equal(chineseView.props.lang, 'zh-CN');
+    assert.equal(settings(chineseView), '设置');
+    field(chineseView).props.onChange({ target: { value: '12' } });
+
+    document.documentElement.lang = 'en-US';
+    languageChanged();
+    await flush();
+    const englishView = view();
+    assert.equal(englishView.props.lang, 'en');
+    assert.equal(settings(englishView), 'Settings');
+    assert.match(strings(englishView), /Compute threads/);
+    assert.match(strings(englishView), /Resource usage/);
+    assert.equal(field(englishView).props.value, '12');
+
+    document.documentElement.lang = 'zh-CN';
+    languageChanged();
+    const reverted = view();
+    assert.equal(reverted.props.lang, 'zh-CN');
+    assert.equal(settings(reverted), '设置');
+    assert.equal(field(reverted).props.value, '12');
+    assert.equal(api.calls.filter(({ path }) => path === '/locale/en').length, 1);
+  } finally {
+    for (const dispose of effects.reverse()) dispose?.();
+  }
+  assert.equal(languageChanged, undefined);
 });
 
 test('native React view renders every schema flag, real hardware values, paths and editable advanced JSON', async () => {

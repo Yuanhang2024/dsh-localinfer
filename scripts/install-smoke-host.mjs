@@ -560,6 +560,8 @@ async function smoke() {
     assert(ctx.get('connection') instanceof HostConnectionService)
     assert.equal(ctx.get('llm'), undefined, 'The smoke must exercise management without the LLM service.')
     await verifyClient(ctx.get('clientModules'))
+    const english = await request('GET', '/locale/en')
+    assert.equal(english['工作区设置'], 'Workspace settings')
     assert(gateway, 'LocalInfer did not create its gateway.')
     if (!gateway.listening) {
       const signal = requestSignal()
