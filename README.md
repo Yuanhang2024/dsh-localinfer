@@ -6,31 +6,31 @@ LocalInfer is a native DSH plugin for managing inference models and deployments.
 
 ## Quickstart
 
-### Install from GitHub
+### Install the prebuilt GitHub release
 
-With DSH installed, run this command to install the plugin from the GitHub `main` branch into the `desktop` profile.
-
-```sh
-dsh plugin --profile desktop add git+https://github.com/Yuanhang2024/dsh-localinfer.git#main
-```
-
-Open DSH Desktop once to initialize its profile, then fully quit it before running the command. Replace `desktop` with `web` if you use the `web` profile. Reopen that profile and select **LocalInfer**. The panel follows DSH’s interface language. It displays Simplified Chinese for Chinese locales and English for the other locales.
-
-### Install from a release or a local tarball
-
-The same LocalInfer plugin package works on Linux, macOS, and Windows. LocalInfer selects runtime options for the host platform and architecture. For a tagged release, download the `.tgz` published for that tag. [GitHub Releases](https://github.com/Yuanhang2024/dsh-localinfer/releases)
-
-To package the current source, run this command from the LocalInfer checkout. It prints the archive name and SHA-256 digest.
+For **DSH Desktop**, open the app once to create its profile. Enable the Desktop command through **Manage dsh Command…** if needed, fully quit Desktop, and use that installation's `dsh` in a new terminal. [Desktop CLI guide](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#bundled-command-runtime)
 
 ```sh
-npm run --silent pack:release -- .
+dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.6.1/dsh-localinfer-0.6.1.tgz
 ```
 
-Install the archive using its absolute path and your DSH profile name.
+For **DSH Web**, use the npm CLI with your Web profile and make sure `pnpm` is on `PATH`.
 
 ```sh
-dsh plugin --profile desktop add /absolute/path/dsh-localinfer-0.6.0.tgz
+dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.6.1/dsh-localinfer-0.6.1.tgz
 ```
+
+Reopen the profile and select **LocalInfer**. The panel follows the DSH interface language. Chinese locales display Simplified Chinese. Other locales display English.
+
+### Install a downloaded tarball
+
+Linux, macOS, and Windows use the same plugin archive. If the direct download times out, download `dsh-localinfer-0.6.1.tgz` in a browser or transfer it from another machine. Verify it against the `SHA256SUMS` on the release page. In DSH, open **Plugins → Add plugin** and select the archive, or pass its absolute path to the `dsh` command for your profile. [GitHub Releases](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.6.1)
+
+```sh
+dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.6.1.tgz"
+```
+
+To package the current source, run `npm run --silent pack:release -- .` in the LocalInfer checkout. It prints the archive name and SHA-256 digest.
 
 ### First use
 

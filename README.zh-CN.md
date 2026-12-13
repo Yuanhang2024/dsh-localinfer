@@ -6,31 +6,31 @@ DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninf
 
 ## 安装和首次使用
 
-### 从 GitHub 安装
+### 从 GitHub 安装预构建包
 
-已安装 DSH 后，运行以下命令，从 GitHub 的 `main` 分支将插件安装到 `desktop` profile。
-
-```sh
-dsh plugin --profile desktop add git+https://github.com/Yuanhang2024/dsh-localinfer.git#main
-```
-
-桌面端请先打开一次以初始化 profile，完全退出后再运行上面的命令。若 DSH Web 使用 `web` profile，将 `desktop` 换成 `web`。重新打开对应的 profile 后，选择 **LocalInfer**。面板会跟随 DSH 的界面语言，中文语言环境显示简体中文，其余语言环境显示英语。
-
-### 从发行包或本机归档安装
-
-Linux、macOS 和 Windows 共用同一份 LocalInfer 插件包。插件加载后按宿主平台和架构选择本机推理运行时。要安装特定发行版本，请下载该标签下发布的 `.tgz`。 [GitHub 发行页](https://github.com/Yuanhang2024/dsh-localinfer/releases)
-
-也可在本项目目录运行以下命令打包当前源码。打包命令会输出文件名和 SHA‑256。
+使用 **DSH 桌面端**时，先打开应用一次以初始化 profile。若终端中还没有桌面端的 `dsh`，在应用菜单的 **Manage dsh Command…（管理 dsh 命令）** 中安装。完全退出桌面端后，在新终端运行命令。[桌面 CLI 文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#bundled-command-runtime)
 
 ```sh
-npm run --silent pack:release -- .
+dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.6.1/dsh-localinfer-0.6.1.tgz
 ```
 
-将示例中的路径换成下载或打包得到的 `.tgz` 文件的绝对路径，将 `desktop` 换成实际使用的 DSH profile 名称。
+使用 **DSH Web** 时，用 npm 安装的 DSH CLI 管理 Web profile，并确保终端能找到 `pnpm`。
 
 ```sh
-dsh plugin --profile desktop add /absolute/path/dsh-localinfer-0.6.0.tgz
+dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.6.1/dsh-localinfer-0.6.1.tgz
 ```
+
+重新打开对应的 profile，选择 **LocalInfer**。面板跟随 DSH 界面语言。中文语言环境显示简体中文，其余语言环境显示英文。
+
+### 安装已下载的发行包
+
+Linux、macOS 和 Windows 共用同一份插件包。若直连下载超时，可用浏览器下载 `dsh-localinfer-0.6.1.tgz`，或从另一台机器传入，并用发行页的 `SHA256SUMS` 核对。打开 DSH 的 **插件 → 添加插件** 选择归档，也可以把归档的绝对路径传给对应 profile 的 `dsh` 命令。[GitHub 发行页](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.6.1)
+
+```sh
+dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.6.1.tgz"
+```
+
+如需打包当前源码，在项目目录运行 `npm run --silent pack:release -- .`，命令会输出文件名和 SHA‑256。
 
 ### 首次使用
 
