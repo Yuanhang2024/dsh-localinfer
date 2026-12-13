@@ -24,7 +24,13 @@ dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/rele
 
 ### 安装已下载的发行包
 
-Linux、macOS 和 Windows 共用同一份插件包。若直连下载超时，可用浏览器下载 `dsh-localinfer-0.6.1.tgz`，或从另一台机器传入，并用发行页的 `SHA256SUMS` 核对。打开 DSH 的 **插件 → 添加插件** 选择归档，也可以把归档的绝对路径传给对应 profile 的 `dsh` 命令。[GitHub 发行页](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.6.1)
+Linux、macOS 和 Windows 共用同一份插件包。如果 Release 链接超时，可用下面的命令经 GitHub API 下载。在 Windows PowerShell 中将 `curl` 写成 `curl.exe`。下载后用发行页的 `SHA256SUMS` 核对文件。[GitHub 发行页](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.6.1)
+
+```sh
+curl -fL -H "Accept: application/octet-stream" "https://api.github.com/repos/Yuanhang2024/dsh-localinfer/releases/assets/872673149" -o dsh-localinfer-0.6.1.tgz
+```
+
+如果桌面端的命令启动器不可用，打开 **插件 → 添加插件**，把归档的绝对路径填为安装来源。已有可用的 `dsh` 命令时，也可以在终端安装下载好的包。
 
 ```sh
 dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.6.1.tgz"

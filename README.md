@@ -24,7 +24,13 @@ Reopen the profile and select **LocalInfer**. The panel follows the DSH interfac
 
 ### Install a downloaded tarball
 
-Linux, macOS, and Windows use the same plugin archive. If the direct download times out, download `dsh-localinfer-0.6.1.tgz` in a browser or transfer it from another machine. Verify it against the `SHA256SUMS` on the release page. In DSH, open **Plugins → Add plugin** and select the archive, or pass its absolute path to the `dsh` command for your profile. [GitHub Releases](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.6.1)
+Linux, macOS, and Windows use the same plugin archive. If the release URL times out, download the archive through the GitHub API with the command below. Use `curl.exe` in Windows PowerShell. Verify the downloaded file against the `SHA256SUMS` on the release page. [GitHub release](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.6.1)
+
+```sh
+curl -fL -H "Accept: application/octet-stream" "https://api.github.com/repos/Yuanhang2024/dsh-localinfer/releases/assets/872673149" -o dsh-localinfer-0.6.1.tgz
+```
+
+If the Desktop command launcher is unavailable, open **Plugins → Add plugin** and enter the archive's absolute path as the source. With a working `dsh` command, you can install the downloaded archive from the terminal.
 
 ```sh
 dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.6.1.tgz"
