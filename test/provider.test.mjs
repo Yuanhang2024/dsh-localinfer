@@ -5,7 +5,15 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { createNativeHarness, installedURL } from './support/host-runtime.mjs'
 const { createUserMessage, createAssistantMessage, createToolResultMessage } = await import('@deepseek-ai/dsh-llm')
-const { buildModelCatalog, modelAvailable } = await import(installedURL('@deepseek-ai/dsh-api-session-controller/lib/types/catalog.js'))
+const { buildModelCatalog: legacyCatalog, modelAvailable } = await import(installedURL('@deepseek-ai/dsh-api-session-controller/lib/types/catalog.js'))
+
+async function buildModelCatalog(ctx, selection) {
+  if (typeof legacyCatalog === 'function') return legacyCatalog(ctx, selection)
+  // The models Remote now owns the picker catalog. Session submission still uses modelAvailable.
+  const { ModelController } = await import('@deepseek-ai/dsh-api-settings-controller')
+  ctx.agentDefaultModel = { currentSelection: () => selection }
+  return ModelController.prototype.catalog.call({ ctx })
+}
 
 function record(id, patch = {}) {
   return { id, name: id, engineType: 'llamacpp', backendName: 'llama.cpp', status: 'running', enabled: true, reasoningMode: 'toggle', reasoningEfforts: [{ id: 'none', name: '关闭' }, { id: 'medium', name: '开启' }], defaultReasoningEffort: 'medium', options: { 'ctx-size': 8192, parallel: 2, 'default-max-tokens': 256 }, artifact: { contextWindow: 8192 }, ...patch }
@@ -69,6 +77,7 @@ test('actual shared main/child catalog lists loaded canonical models and preserv
   manager.rows.push(record('new-model', { engineType: 'vllm', backendName: 'vLLM', options: { 'max-model-len': 2048 } }))
   manager.emit('catalog')
   const catalog = await buildModelCatalog(ctx, { provider: 'localinfer', model: 'bound' })
+  assert.deepEqual(catalog.default, { provider: 'localinfer', model: 'bound' })
   assert.deepEqual(catalog.failures, [])
   assert.deepEqual(catalog.groups.map(group => [group.id, group.models.map(model => model.id)]), [['localinfer', ['bound', 'new-model']], ['ninfer', ['bound', 'old-stopped']]])
   assert.match(catalog.groups[0].models[1].description, /vLLM.*已加载/)

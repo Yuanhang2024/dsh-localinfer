@@ -50,7 +50,7 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function fakeSSH(t, { onMaster, onCheck, onForward, ignoreTerm = false } = {}) {
+function fakeSSH(t, { peer = node, onMaster, onCheck, onForward, ignoreTerm = false } = {}) {
   let pid = 44000, master, controlServer
   const calls = []
   const servers = []
@@ -87,7 +87,7 @@ function fakeSSH(t, { onMaster, onCheck, onForward, ignoreTerm = false } = {}) {
     }
     return child
   }
-  return { calls, open: options => openInferenceTunnel(node, remotePort, { spawnImpl, timeoutMs: 1500, killGraceMs: 20, ...options }) }
+  return { calls, open: options => openInferenceTunnel(peer, remotePort, { spawnImpl, timeoutMs: 1500, killGraceMs: 20, ...options }) }
 }
 
 test('uses strict IPv6 SSH options and verifies the owned forwarding before exposing its URL', async t => {
@@ -129,6 +129,58 @@ test('uses strict IPv6 SSH options and verifies the owned forwarding before expo
   assert.strictEqual(await close, ended)
   assert.deepEqual(ssh.calls[0].child.kills, ['SIGTERM'])
   assert.equal(existsSync(dirname(path)), false)
+})
+
+test('IPv4 and automatic routes keep the master, control clients and loopback forwarding consistent', async t => {
+  const parser = spawnSync('ssh', ['-V']).error?.code !== 'ENOENT'
+  for (const [host, addressFamily, family, address] of [
+    ['192.0.2.20', undefined, 'inet', '127.0.0.1'], ['worker.example', 'ipv4', 'inet', '127.0.0.1'],
+    ['worker.example', 'auto', 'any', '127.0.0.1'], ['worker.example', 'ipv6', 'inet6', '[::1]'],
+    ['2001:db8::5', 'auto', 'any', '[::1]'],
+  ]) {
+    const ssh = fakeSSH(t, { peer: { ...node, host, addressFamily } })
+    const tunnel = await ssh.open()
+    try {
+      assert.equal(tunnel.baseURL, `http://${address}:${tunnel.localPort}`)
+      assert.equal(ssh.calls.at(-1).transfer, `${address}:${tunnel.localPort}:${address}:${remotePort}`)
+      for (const { args } of ssh.calls) {
+        assert.equal(args.includes('-4'), family === 'inet')
+        assert.equal(args.includes('-6'), family === 'inet6')
+        assert.ok(args.includes('StrictHostKeyChecking=yes') && args.includes('GatewayPorts=no'))
+        assert.equal(args.at(-1), host)
+        if (parser) {
+          const parsed = spawnSync('ssh', ['-G', ...(!args.includes('-F') ? ['-F', 'none'] : []), ...args], { encoding: 'utf8', timeout: 2000 })
+          assert.equal(parsed.status, 0, parsed.stderr)
+          assert.match(parsed.stdout, new RegExp(`^addressfamily ${family}$`, 'm'))
+        }
+      }
+    } finally { await tunnel.close() }
+  }
+})
+
+test('Windows stdio mode forwards only the selected IPv4 loopback', async () => {
+  const peer = { ...node, host: 'worker.example', addressFamily: 'ipv4', identityFile: resolve('fixture key') }
+  let args
+  const tunnel = await openInferenceTunnel(peer, remotePort, {
+    platform: 'win32', spawnImpl(_file, argv) {
+      args = argv
+      const child = new FakeChild(45000, signal => child.finish(null, signal))
+      child.stdin = new PassThrough()
+      child.stdin.pipe(child.stdout)
+      return child
+    },
+  })
+  const client = createConnection({ host: '127.0.0.1', port: tunnel.localPort })
+  try {
+    const signal = AbortSignal.timeout(3000)
+    await once(client, 'connect', { signal })
+    assert.equal(tunnel.baseURL, `http://127.0.0.1:${tunnel.localPort}`)
+    const reply = once(client, 'data', { signal })
+    client.write('ipv4')
+    assert.equal((await reply)[0].toString(), 'ipv4')
+    assert.deepEqual(args.slice(-4), ['-W', `127.0.0.1:${remotePort}`, '--', peer.host])
+    assert.ok(args.includes('-4') && !args.includes('-6') && args.includes('StrictHostKeyChecking=yes'))
+  } finally { client.destroy(); await tunnel.close() }
 })
 
 test('Windows SSH forwards IPv6 bytes over stdio and closes its owned children', async () => {
@@ -363,8 +415,11 @@ test('reports connection and spawn failures with bounded, credential-free diagno
 
 test('validates SSH identity, destination and port before creating a child', async () => {
   const spawnImpl = () => assert.fail('invalid or pre-aborted input attempted to spawn SSH')
-  for (const host of ['-oProxyCommand=x', '192.0.2.20', '[::ffff:192.0.2.20]', '0:0:0:0:0:ffff:c000:0214', 'user@node.example', '::1%invalid zone']) {
+  for (const host of ['-oProxyCommand=x', '127.1', '192.0.2.999', '[::ffff:192.0.2.20]', '0:0:0:0:0:ffff:c000:0214', 'user@node.example', '::1%invalid zone']) {
     await assert.rejects(openInferenceTunnel({ ...node, host }, remotePort, { spawnImpl }), { code: 'INVALID_SSH_HOST' })
+  }
+  for (const [host, addressFamily] of [['192.0.2.20', 'ipv6'], ['::1', 'ipv4'], ['host', 'dual'], ['host', null]]) {
+    await assert.rejects(openInferenceTunnel({ ...node, host, addressFamily }, remotePort, { spawnImpl }), { code: 'INVALID_SSH_ADDRESS_FAMILY' })
   }
   await assert.rejects(openInferenceTunnel({ ...node, identityFile: '../key' }, remotePort, { spawnImpl }), { code: 'INVALID_SSH_IDENTITY' })
   await assert.rejects(openInferenceTunnel({ ...node, user: '-oBad' }, remotePort, { spawnImpl }), { code: 'INVALID_SSH_USER' })

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LocalInfer · 部署交接 Skill",
+    "description": "让 AI 将本机模型和参数送入模型库待确认。接收草稿需要启用主程序，不自动保存或启动。"
+  }
+}

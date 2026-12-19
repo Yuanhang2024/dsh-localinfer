@@ -106,6 +106,24 @@ test('crashed bridge resources require explicit cleanup instead of stalePID star
   const m=(await f.manager.snapshot()).models[0];assert.equal(m.status,'orphaned');assert.equal(m.stage,'cleanup_required');assert.deepEqual(m.actions,['stop'])
 })
 
+test('paired card starts the saved config and offers stop when only one rank is up', async t => {
+  const f = setup(t, { id: 'qwen38-flash-next', modelCapabilities: {} }); f.verify(); f.controller()
+  let state = 'stopped'
+  const editor = f.manager.launchEditor, calls = []
+  editor.pairStatus = async () => ({ status: state, ranks: [{ rank: 0, status: 'stopped' }, { rank: 1, status: state === 'partial' ? 'running' : 'stopped' }] })
+  editor.startSaved = async row => { calls.push(['saved', row.id]); return { status: 'starting' } }
+  editor.stop = async row => { calls.push(['stop', row.id]); return { status: 'stopping' } }
+  assert.deepEqual((await f.manager.model(f.row)).actions, ['start'])
+  assert.equal((await f.manager.action({ id: f.row.id, action: 'start' })).status, 'starting')
+  state = 'partial'
+  assert.deepEqual((await f.manager.model(f.row)).actions, ['stop'])
+  await assert.rejects(f.manager.action({ id: f.row.id, action: 'start' }), /请先停止/)
+  assert.equal((await f.manager.action({ id: f.row.id, action: 'stop' })).status, 'stopping')
+  state = 'unknown'
+  await assert.rejects(f.manager.action({ id: f.row.id, action: 'stop' }), /尚未核验/)
+  assert.deepEqual(calls, [['saved', f.row.id], ['stop', f.row.id]])
+})
+
 test('HTTP actions cannot choose executable, source URL, or path traversal',async t=>{
   const f=setup(t)
   for(const body of [{action:'shell',id:f.row.id},{action:'download',id:'../bad'},{action:'download',id:f.row.id,url:'https://bad/'},{action:'start',id:f.row.id,executable:'/bin/sh'}])await assert.rejects(f.manager.action(body))

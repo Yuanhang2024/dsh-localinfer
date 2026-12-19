@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LocalInfer · Maintenance skill",
+    "description": "Review a redacted model summary and suggest tuning. The core is required for data access. No lifecycle, deletion or raw log access."
+  }
+}

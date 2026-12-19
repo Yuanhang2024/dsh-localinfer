@@ -11,6 +11,25 @@ function request({ remoteAddress = '127.0.0.1', localAddress = '127.0.0.1', loca
 
 const unexpectedRPC = () => assert.fail('This request must not call the legacy RPC.')
 
+test('Host Peer admission is restricted to live loopback owners and never repeats a carrier decision', async () => {
+  const abort = new AbortController()
+  const peer = {principal:{kind:'owner'}, signal:abort.signal}
+  const incoming = request(); let calls=0
+  const connection={admit(req){assert.equal(req,incoming);calls++;return {peer}}}
+  assert.equal((await authorizeRequest(incoming, unexpectedRPC, connection, peer)).ok,true)
+  assert.equal(calls,0)
+  assert.equal((await authorizeRequest(incoming, unexpectedRPC, connection)).ok,true)
+  assert.equal(calls,1)
+  assert.equal((await authorizeRequest(request({remoteAddress:'192.0.2.50'}), unexpectedRPC,connection,peer)).status,403)
+  assert.equal((await authorizeRequest(incoming,unexpectedRPC,connection,{...peer,principal:{kind:'other'}})).status,403)
+  abort.abort()
+  assert.equal((await authorizeRequest(incoming,unexpectedRPC,connection,peer)).status,401)
+  for (const rejection of [401,403,503]) {
+    assert.equal((await authorizeRequest(incoming,unexpectedRPC,{admit:()=>({rejection})})).status,rejection)
+  }
+  assert.equal((await authorizeRequest(incoming,unexpectedRPC,{admit(){throw Error('bad verifier')}})).status,503)
+})
+
 test('the Host Connection service receives the original request without a second HTTP call', async () => {
   const incoming = request({ headers: { cookie: 'fixture-session=opaque', origin: 'http://127.0.0.1:18088' } })
   const connection = { requestRejection(input) {

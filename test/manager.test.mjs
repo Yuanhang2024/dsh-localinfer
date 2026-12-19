@@ -40,6 +40,8 @@ test('configuration replacement removes omitted CLI options and persists custom 
   f.manager.configure('fixture-a',{options:{spec:'dflash2','draft-tokens':1},reasoningEfforts:[{id:'none',name:'关闭'},{id:'medium',name:'标准'}],defaultReasoningEffort:'medium'})
   const m=f.manager.model('fixture-a');assert.equal(m.options['draft-tokens'],1);assert.equal(m.options['max-context'],undefined);assert.equal(m.options['default-reasoning-effort'],'medium');assert.equal(m.reasoningEfforts[1].name,'标准')
   const reloaded=new ConfigStore({dataDir:f.dir});assert.deepEqual(reloaded.value.models[0].options,m.options)
+  f.manager.configure('fixture-a',{defaultReasoningEffort:''})
+  assert.equal(Object.hasOwn(f.manager.model('fixture-a').options,'default-reasoning-effort'),false)
   assert.throws(()=>f.manager.configure('fixture-a',{options:{'draft-tokens':99}}),/范围/)
   assert.throws(()=>f.manager.configure('fixture-a',{options:{'bad;command':true}}),/参数名/)
  }finally{await f.close()}

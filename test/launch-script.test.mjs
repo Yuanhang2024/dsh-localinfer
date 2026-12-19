@@ -99,6 +99,11 @@ const mutate = (script, edit) => formatLaunchScript(edit(tokenizeLaunchScript(sc
 test('launch script round-trips quoted literals as one command', () => {
   const argv = ["/file with a ' and \"", '', 'plain', 'émoji 🍊', 'a\tb', '$(literal) ; & | < > # * ? `', 'C:\\literal']
   assert.deepEqual(tokenizeLaunchScript(formatLaunchScript(argv)), argv)
+  const multiline=['/local/bin','--chat-template',"{% set role='user' %}\n\n{{ message }}\n","'\\n' $'\\n'",'\na\nb\n']
+  const line=formatLaunchScript(multiline)
+  assert(!line.includes('\n'))
+  assert.deepEqual(tokenizeLaunchScript(line),multiline)
+  assert.throws(()=>tokenizeLaunchScript("/local/bin $'anything'"),{code:'INVALID_LAUNCH_SCRIPT'})
   assert.deepEqual(tokenizeLaunchScript('/local/bin \\\n --note "literal ; & \\$"'), ['/local/bin', '--note', 'literal ; & $'])
   for (const script of ['/local/bin ; other', '/local/bin | other', '/local/bin $(literal)', '/local/bin "$(literal)"', '/local/bin a\n/local/bin b', '/local/bin && other', '/local/bin `literal`', '/local/bin #comment', '/local/bin "unclosed', '/local/bin --arg *.gguf']) {
     assert.throws(() => tokenizeLaunchScript(script), { code: 'INVALID_LAUNCH_SCRIPT' })

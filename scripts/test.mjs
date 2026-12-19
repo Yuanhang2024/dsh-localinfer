@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { resolveTestHost } from './test-host-paths.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const host = ['discovery', 'host-compat', 'native-test', 'provider'].map(name => `${name}.test.mjs`)
+const host = ['discovery', 'host-compat', 'native-test', 'provider', 'skills-host'].map(name => `${name}.test.mjs`)
 const deployment = ['mia-serving-control.test.mjs']
 
 function testsIn(directory) {

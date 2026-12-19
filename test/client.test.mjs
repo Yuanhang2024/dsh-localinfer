@@ -101,8 +101,10 @@ function fakeReact() {
   let active = null;
   const React = {
     Fragment: Symbol('Fragment'),
+    get componentName() { return active?.componentName; },
     createElement(type, props, ...children) { return { type, key: props?.key, props: { ...props, children: children.flat(Infinity) } }; },
     useSyncExternalStore(_subscribe, snapshot) { return snapshot(); },
+    useMemo(compute) { return compute(); },
     useState(initial) {
       const fiber = active;
       const index = fiber.index++;
@@ -124,7 +126,7 @@ function fakeReact() {
     if (typeof node.type === 'function') {
       const key = path + ':' + node.type.name + ':' + (node.key ?? '');
       const previous = active;
-      active = fibers.get(key) || { values: [], index: 0 };
+      active = fibers.get(key) || { values: [], index: 0, componentName: node.type.name };
       active.index = 0;
       fibers.set(key, active);
       const result = node.type(node.props);
@@ -199,6 +201,155 @@ function setup(initial) {
   const controller = loaded.exports.createController(api.runtime);
   return { ...loaded, api, controller };
 }
+function liveClient(t) {
+  const data=fixture(), versions={jobs:0,preferences:0,catalog:0,nodes:0,runtime:0};
+  data.revision=7;
+  data.studioLive={instance:'host-1',features:{compact:true,events:true,jobs:true,incrementalLogs:true,deployments:true},versions};
+  data.residentImpact=[];
+  data.sharedModelSchemas=[data.schema];for(const row of data.models)row.schemaIndex=0;
+  const api=backend(data), loaded=load();let stream;
+  const controller=loaded.exports.createController({...api.runtime,randomUUID:()=> '11111111-1111-1111-1111-111111111111',
+    EventSource:class {constructor(url){this.url=url;stream=this}close(){this.closed=true}}});
+  t.after(()=>controller.dispose());
+  const live={instance:'host-1',versions,revision:7,models:data.models.map(({id,status})=>({id,status})),jobs:[],runningCount:0,residentImpact:[]};
+  for(const version of [-1,0,1,2,3])api.handlers.set('/status/live?instance=host-1&jobs='+version,()=>reply(live));
+  api.handlers.set('/status/telemetry',()=>reply({hardware:{systemAvailableBytes:64},occupancy:{sampledAt:'now'}}));
+  api.handlers.set('/status/nodes',()=>reply({nodes:[],cluster:{}}));
+  return {api,controller,live,loaded,stream:()=>stream};
+}
+
+test('opening hardware during startup cannot publish a partial model catalog',async t=>{
+  const {controller,api}=liveClient(t);
+  const leave=controller.watchStudio();
+  controller.navigate('hardware'); await flush();
+  assert.equal(controller.getSnapshot().data,null);
+  assert.equal(api.calls.length,0);
+  controller.navigate('parameters');await controller.refresh();await flush();
+  assert.equal(controller.getSnapshot().data.models.length,api.data.models.length);
+  assert(!api.calls.some(call=>call.path==='/status/nodes'));
+  leave();
+});
+
+test('dashboard opt-in pins the exact SSH registration, aliases are collapsed, hardware updates never repaint the whole studio',async t=>{
+  const {api,controller,loaded}=liveClient(t);
+  const oldKey='b'.repeat(24), newKey='a'.repeat(24);
+  const node={id:'peer',kind:'ssh',enabled:true,name:'Second',resource:{telemetryId:oldKey}};
+  const local={id:'local',kind:'local',name:'First',resource:{physicalNodeId:'machine-a'}};
+  api.data.nodes=[local,node,{id:'url',kind:'endpoint',resource:{telemetryId:oldKey}}];
+  api.data.studioLive.features.peerTelemetry=true;
+  api.handlers.set('/status/nodes',()=>reply({nodes:api.data.nodes,cluster:api.data.cluster}));
+  let alias=false;
+  api.handlers.set('/status/telemetry?peer=peer%3A'+oldKey,()=>reply({occupancy:{},hardware:{physicalNodeId:'machine-a'},
+    peers:alias?[]:[{nodeId:'peer',physicalNodeId:'machine-b',telemetryId:oldKey,hardware:{cpuUtilization:10}}],
+    aliases:alias?[{nodeId:'peer',telemetryId:oldKey,aliasOf:'local'}]:[]}));
+  await controller.refresh();const leave=controller.watchStudio();await flush();
+  assert(!api.calls.some(call=>call.path.includes('peer=')));
+  assert.equal(controller.setTelemetryPeers(['url']),false);
+  assert.equal(controller.setTelemetryPeers(['peer','peer']),false);
+  const snapshot=controller.getSnapshot();
+  const visible=[{id:'peer',telemetryId:oldKey}];
+  assert.equal(controller.setTelemetryPeers(['peer'],visible),true);await flush();
+  assert.deepEqual(json(controller.getTelemetry().peerIds),['peer']);
+  assert.strictEqual(controller.getSnapshot(),snapshot);
+  assert.equal(controller.getTelemetry().peers[0].hardware.cpuUtilization,10);
+  alias=true;await controller.refreshTelemetry();
+  assert.deepEqual(json(controller.getTelemetry().peerIds),[]);
+  const view=()=>loaded.render(loaded.React.createElement(loaded.exports.Studio,{controller}));
+  assert.equal(elements(view(),el=>el.props['data-resource-host']).length,1);
+  node.resource.telemetryId=newKey;await controller.refresh();await controller.refreshTelemetry();
+  assert.equal(elements(view(),el=>el.props['data-resource-host']).length,2);
+  assert.equal(controller.setTelemetryPeers(['peer'],visible),false,'a delayed click does not opt in to a replacement host');
+  assert(!api.calls.some(call=>call.path.includes(newKey)));
+  const calls=api.calls.length;leave();await controller.refreshTelemetry();assert.equal(api.calls.length,calls);
+});
+
+test('global task bar links to the correct target without launching, reconfiguring or replaying anything',async t=>{
+  const {api,controller,loaded,live}=liveClient(t);
+  api.data.studioLive.features.activities=true;
+  live.activities=[{scope:'build',id:'own-1',backendId:'llamacpp',status:'running'},
+    {scope:'download',id:'dl-1',repo:'owner/model',bytesDone:12,bytesTotal:120,status:'downloading'}];
+  live.jobs=[{jobId:'model-1',id:'draft/2',scope:'model',operation:'start',status:'failed',label:'failed'}];
+  for(const version of [-1,0])api.handlers.set('/status/live?instance=host-1&jobs='+version+'&activities=1',()=>reply(live));
+  await controller.refresh();const leave=controller.watchStudio();await flush();controller.showTasks();
+  const view=()=>loaded.render(loaded.React.createElement(loaded.exports.Studio,{controller}));
+  const link=id=>element(view(),e=>e.props['data-task-link']===id).props.onClick();
+  assert.match(strings(view()),/10%/);
+  link('model-1'); assert.equal(controller.getSnapshot().view.id,'draft/2');
+  assert.equal(controller.getSnapshot().view.section,'logs');assert.equal(controller.getSnapshot().tasksOpen,false);
+  controller.showTasks(); link('download:dl-1');assert.equal(controller.getSnapshot().view.section,'downloads');
+  controller.showTasks();link('build:own-1');assert.equal(controller.getSnapshot().view.section,'jobs');
+  assert.equal(controller.getSnapshot().sourceSelectedId,'own-1');
+  await flush();assert(!api.calls.some(x=>x.method==='POST'));leave();
+});
+
+test('live counters preserve dirty drafts and unrelated identities; hidden Studio drops the stream and background telemetry',async t=>{
+  const {api,controller,live,stream}=liveClient(t);
+  controller.start();await flush();
+  assert.equal(stream(),undefined);
+  const leave=controller.watchStudio();await flush();
+  assert.match(stream().url,/\/events$/);
+  assert.equal(controller.getTelemetry().hardware.systemAvailableBytes,64);
+  assert.notEqual(controller.getSnapshot().data.hardware?.systemAvailableBytes,64);
+  const data=controller.getSnapshot().data;
+  assert.strictEqual(data.models[0].schema,data.models[1].schema);
+  controller.edit('qwen',{port:'9411'});const before=controller.getSnapshot();
+  live.models[0].inflight=1;await controller.refreshLive();
+  const after=controller.getSnapshot();assert.equal(after.data.models[0].inflight,1);
+  assert.strictEqual(after.drafts,before.drafts);assert.equal(after.drafts.qwen.value.port,'9411');
+  assert.strictEqual(after.data.models[1],before.data.models[1]);
+  assert.equal(api.calls.filter(r=>r.path==='/status').length,1);
+  leave();assert(stream().closed);controller.dispose();assert.equal(api.timers.size,0);
+});
+
+test('async task receipt only reserves the requested model, never blocks another editor and never reports readiness on submit',async t=>{
+  const {api,controller,live}=liveClient(t);await controller.refresh();
+  let release;
+  api.handlers.set('/operations',body=>new Promise(resolve=>{release=()=>{
+    const job={...body,status:'queued',jobId:'job-1',label:'等待执行',startedAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
+    live.versions.jobs++;live.jobs=[job];resolve(reply({ok:true,job},202));
+  }}));
+  const submitted=controller.startModel('qwen');await flush();
+  assert.equal(controller.getSnapshot().busy,null);assert(controller.busyFor('qwen'));assert.equal(controller.busyFor('draft/2'),null);
+  assert.equal(await controller.startModel('qwen'),false);controller.select('draft/2');controller.edit('draft/2',{port:'9810'});release();
+  assert.equal(await submitted,true);assert(controller.busyFor('qwen'));
+  assert.equal(controller.getSnapshot().selectedId,'draft/2');
+  assert.equal(controller.getSnapshot().data.models[0].status,'stopped');assert.equal(api.calls.filter(r=>r.path==='/operations').length,1);
+  live.versions.jobs++;Object.assign(live.jobs[0],{status:'failed',error:{message:'预检失败'}});await controller.refreshLive();
+  assert(!controller.busyFor('qwen'));assert.equal(controller.getSnapshot().jobs[0].status,'failed');
+  assert.equal(controller.getSnapshot().drafts['draft/2'].value.port,'9810');
+});
+
+test('sidebar still adopts a changed default while the full Studio is hidden, without initiating a launch',async t=>{
+  const {api,controller,live}=liveClient(t);
+  const row=api.data.models[0];row.launchAuto=true;
+  row.launchPreference={identity:'qwen',revision:'old',last:{mode:'manual'}};
+  api.handlers.set('/launch/preferences',()=>reply({revision:7,models:{qwen:{identity:'qwen',revision:'new',default:{mode:'auto'}}}}));
+  await controller.refresh();live.versions.preferences++;live.models[0].inflight=1;await controller.refreshLive();
+  const current=controller.getSnapshot().data.models[0];
+  assert.equal(current.inflight,1);assert.equal(current.launchPreference.default.mode,'auto');assert.equal(api.calls.some(c=>c.method==='POST'),false);
+});
+
+test('live log deltas append and reset, and a stable cursor does not rerender an unchanged log',async t=>{
+  const {api,controller}=liveClient(t);await controller.refresh();
+  const path='/logs?model=qwen&delta=1&after=';
+  const get=(before,after,logs,reset=false)=>api.handlers.set(path+before+'&remote=',()=>reply({reset,cursor:after,logs}));
+  get('','first',['hello'],true);await controller.refreshLogs('qwen');get('first','second',['again']);await controller.refreshLogs('qwen');
+  const logs=controller.getSnapshot().logs.qwen;assert.deepEqual(json(logs),['hello','again']);
+  get('second','second',[]);await controller.refreshLogs('qwen');assert.strictEqual(controller.getSnapshot().logs.qwen,logs);
+  get('second','third',['only'],true);await controller.refreshLogs('qwen');assert.deepEqual(json(controller.getSnapshot().logs.qwen),['only']);
+});
+
+test('single model mode requires explicit confirmation of the actual survivor, and rejects changed residents',async t=>{
+  const {api,controller,live}=liveClient(t);
+  const residents=[{id:'qwen',startedAt:'first'},{id:'other',startedAt:'second'}];
+  api.data.residentImpact=residents;await controller.refresh();
+  assert.equal(controller.setMultiModel(false),false);const review=controller.getSnapshot().modeReview;
+  assert.deepEqual(json(review.residents),residents);assert.equal(api.calls.filter(c=>c.path==='/settings').length,0);
+  live.residentImpact=[...residents].reverse();await controller.refreshLive();assert.equal(controller.confirmModeChange(review),false);
+  assert.equal(api.calls.filter(c=>c.path==='/settings').length,0);controller.setMultiModel(false);
+  await controller.confirmModeChange(controller.getSnapshot().modeReview);
+  assert.deepEqual(api.calls.find(c=>c.path==='/settings').body,{multiModel:false,expectedResidents:live.residentImpact});
+});
 function flatten(node) {
   if (node == null) return [];
   if (Array.isArray(node)) return node.flatMap(flatten);
@@ -208,6 +359,69 @@ function flatten(node) {
 function strings(node) { return flatten(node).filter((item) => typeof item === 'string' || typeof item === 'number').join(' '); }
 function elements(node, predicate) { return flatten(node).filter((item) => item && typeof item === 'object' && predicate(item)); }
 function element(node, predicate) { const result = elements(node, predicate)[0]; assert.ok(result, 'expected element in tree'); return result; }
+
+function unique(tree, key, value) {
+  const matches = elements(tree, node => node.props[key] === value);
+  assert.equal(matches.length, 1, `expected one ${key}=${value}`);
+  return matches[0];
+}
+
+// Follow the same navigation controls as the Studio. Switching pages must mount
+// the advertised panel; an unrelated widget with the right label isn't enough.
+function tab(view, id) {
+  const button = unique(view(), 'id', id);
+  assert.equal(button.props.role, 'tab');
+  assert.ok(!button.props.disabled, `${id} should be enabled`);
+  button.props.onClick();
+  const tree = view();
+  const active = unique(tree, 'id', id);
+  assert.equal(active.props['aria-selected'], true);
+  assert.ok(active.props['aria-controls'], `${id} should name its active panel`);
+  const pane = unique(tree, 'id', active.props['aria-controls']);
+  assert.equal(pane.props.role, 'tabpanel');
+  assert.equal(pane.props['aria-labelledby'], id);
+  return pane;
+}
+
+function settingsPage(view, section) {
+  tab(view, 'ninfer-tab-settings');
+  return tab(view, 'li-settings-' + section);
+}
+
+function enginePage(view, section) {
+  tab(view, 'ninfer-tab-engines');
+  return tab(view, 'li-engine-' + section);
+}
+
+function openCard(view, id) {
+  const card = unique(view(), 'data-model-id', id);
+  const button = unique(card, 'className', 'ninfer-model-select');
+  assert.equal(button.type, 'button');
+  assert.ok(!button.props.disabled);
+  assert.equal(button.props['aria-label'], strings(button));
+  button.props.onClick();
+  const detail = view();
+  assert.ok(unique(detail, 'data-model-detail', id));
+  assert.equal(unique(detail, 'id', 'li-detail-parameters').props['aria-selected'], true);
+  assert.equal(elements(detail, node => node.props['data-model-id']).length, 0);
+  return detail;
+}
+
+function backToLibrary(view) {
+  unique(view(), 'data-back-library', true).props.onClick();
+  const tree = view();
+  assert.equal(unique(tree, 'id', 'ninfer-tab-parameters').props['aria-selected'], true);
+  assert.equal(elements(tree, node => node.props.className === 'localinfer-model-workspace').length, 0);
+  return tree;
+}
+
+function deploymentRecords(view, id) {
+  unique(view(), 'data-open-deployment', id).props.onClick();
+  unique(view(), 'data-multi-detail', 'records').props.onClick();
+  const tree = view();
+  unique(tree, 'data-deployment-id', id);
+  return tree;
+}
 
 function deploymentsFixture() {
   const GiB = 1024 ** 3;
@@ -247,14 +461,18 @@ function attachDeployments(api, initial = deploymentsFixture()) {
   return { data, writes };
 }
 
-test('structured node health errors stay renderable even while the nodes section is collapsed', async () => {
+test('structured node health errors are confined to the nodes section and stay renderable', async () => {
   const data = fixture();
   data.nodes = [{ id: 'spark-b', name: '远端 TensorFold Spark', kind: 'ssh', health: { status: 'offline', error: { code: 'SSH_AGENT_FAILURE', message: '远端状态读取失败' } }, models: [], capabilities: {} }];
   const { controller, exports, React, render } = setup(data);
   await controller.refresh();
-  const tree = render(React.createElement(exports.Studio, { controller }));
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  assert.equal(elements(view(), node => node.props.className === 'ninfer-node-error').length, 0);
+  tab(view, 'ninfer-tab-deployments');
+  unique(view(), 'data-multi-section', 'nodes').props.onClick();
+  const tree = view();
   assert.ok(element(tree, (node) => node.props.className === 'ninfer-studio'));
-  const error = element(tree, (node) => node.props.className === 'ninfer-node-error');
+  const error = element(unique(tree, 'data-multi-node', 'spark-b'), node => node.props.className === 'ninfer-node-error');
   assert.match(strings(error), /远端状态读取失败/);
   assert.equal(typeof error.props.title, 'string');
   const health = element(tree, (node) => String(node.props.className || '').includes('ninfer-node-health--offline'));
@@ -277,18 +495,19 @@ test('long error messages collapse without losing structured details or legacy s
   assert.equal(short.type, 'span'); assert.equal(strings(short), '普通错误');
 });
 
-test('model catalogs and the model workspace keep two columns at every panel width', async () => {
+test('model catalogs and the model workspace use two columns until the panel narrows to 680px', async () => {
   const css = await readFile(new URL('../lib/style.css', import.meta.url), 'utf8');
   const grids = [...css.matchAll(/\.ninfer-models\s*\{([^}]+)\}/g)];
-  assert.equal(grids.length, 1, 'the narrow layout must not override the grid');
+  assert.equal(grids.length, 1, 'there should be one base catalog grid');
   assert.match(grids[0][1], /display:\s*grid/);
   assert.match(grids[0][1], /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(css, /\.ninfer-models\.is-scrollable\s*\{[^}]+overflow-y:\s*auto/);
   const workspaceRules = [...css.matchAll(/\.localinfer-model-workspace\s*\{([^}]+)\}/g)].map(([, rule]) => rule);
   const workspaceColumns = workspaceRules.flatMap(rule => rule.match(/grid-template-columns:\s*[^;]+/g) ?? []);
-  assert.deepEqual(workspaceColumns, ['grid-template-columns: repeat(2, minmax(0, 1fr))'], 'narrow panels must preserve the equal left and right columns');
+  assert.deepEqual(workspaceColumns, ['grid-template-columns: repeat(2, minmax(0, 1fr))', 'grid-template-columns: minmax(0, 1fr)']);
+  assert.match(css, /@container\s*\(max-width:\s*680px\)\s*\{\s*\.ninfer-models,\s*\.localinfer-model-workspace\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
   assert.match(workspaceRules[0], /align-items:\s*stretch/);
-  assert.match(css, /\.localinfer-model-workspace > \.localinfer-launch\s*\{[^}]+grid-column:\s*1\s*\/\s*-1/);
+  assert.match(css, /\.localinfer-launch\s*\{[^}]*min-width:\s*0;/);
 });
 
 // Behavioral coverage is deliberately independent of a browser or installed packages.
@@ -432,7 +651,8 @@ test('model logs display remote engine output and keep local records when the SS
   api.handlers.set('/logs?model=qwen', () => reply(result));
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), node => node.props.id === 'ninfer-tab-logs').props.onClick();
+  openCard(view, 'qwen');
+  tab(view, 'li-detail-logs');
   await controller.refreshLogs('qwen');
   const status = () => element(view(), node => node.props['data-remote-process-status']);
   assert.match(strings(status()), /PID 9876/);
@@ -466,6 +686,331 @@ test('test requests accept long-running responses, reasoning and metrics; stoppi
   assert.equal(await waiting, false);
   assert.match(controller.getSnapshot().tests.qwen.error, /取消等待/);
   controller.dispose();
+});
+
+test('test and log panes mount only the task, share a host-aware picker, and never launch on selection', async t => {
+  const data = catalogFixture();
+  data.nodes = [{ id: 'worker', kind: 'ssh', name: 'Worker', host: 'compute.example' }];
+  Object.assign(data.models[1], { nodeId: 'worker', remoteManaged: true, available: true, status: 'stopped' });
+  data.models.push({ ...data.models[0], id: 'cluster', deploymentId: 'cluster' });
+  data.settings.hiddenBackends = ['llamacpp'];
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const guarded = { ...controller, busyFor: id => id === 'draft/2' };
+  const view = () => render(React.createElement(exports.Studio, { controller: guarded }));
+  const field = id => element(view(), node => node.props.id === id);
+  const choose = value => field('ninfer-task-model').props.onChange({ target: { value } });
+  controller.edit('qwen', { port: '9080' });
+  openCard(view, 'qwen');
+  for (const task of ['test', 'logs']) {
+    const pane = tab(view, 'li-detail-' + task);
+    assert.equal(pane.props.id, 'li-detail-pane-' + task);
+    assert.equal(elements(pane, node => node.props['data-model-id'] || node.props.id === 'localinfer-catalog-grid' ||
+      /^(localinfer-model-workspace|ninfer-nodes|ninfer-hardware|ninfer-model-section|localinfer-launch|localinfer-resources)$/.test(node.props.className)).length, 0);
+    assert.doesNotMatch(strings(pane), /扫描模型库|--threads|NVIDIA GB10/);
+    assert.equal(elements(view(), node => node.props.className === 'localinfer-model-workspace').length, 1);
+    const picker = field('ninfer-task-model');
+    assert.deepEqual(elements(picker, node => node.type === 'option').map(row => row.props.value), ['qwen', 'draft/2']);
+    assert.match(strings(picker), /本机.*Worker.*compute\.example/);
+    choose('draft/2');
+    assert.equal(field('ninfer-task-model').props.value, 'draft/2');
+    assert.equal(controller.getSnapshot().selectedId, 'draft/2');
+    assert.equal(unique(view(), 'data-task-action', 'start').props.disabled, true);
+    choose('qwen');
+    const start = unique(view(), 'data-task-action', 'start');
+    assert.equal(start.props.disabled, false);
+    assert.equal(strings(start), '保存并加载');
+  }
+  backToLibrary(view);
+  assert.equal(controller.getSnapshot().drafts.qwen.value.port, '9080');
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+});
+
+test('task actions distinguish the pending host from the registered service and surface SSH readiness failures', async t => {
+  const data = fixture();
+  Object.assign(data.models[0], { connectMode: 'endpoint', baseUrl: 'https://first.example/v1', remoteModelId: 'first' });
+  Object.assign(data.models[1], { remoteManaged: true, nodeId: 'worker', error: { message: 'SSH fixture offline' } });
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const field = id => element(view(), node => node.props.id === id);
+  controller.edit('qwen', { baseUrl: 'https://second.example/v1', remoteModelId: 'second' });
+  openCard(view, 'qwen');
+  tab(view, 'li-detail-logs');
+  assert.match(strings(field('ninfer-task-model')), /first\.example/);
+  const start = element(view(), node => node.props['data-task-action'] === 'start');
+  assert.match(strings(field(start.props['aria-describedby'])), /手动启动将使用.*second\.example.*second/);
+  field('ninfer-task-model').props.onChange({ target: { value: 'draft/2' } });
+  assert.match(strings(element(view(), node => node.props.role === 'alert')), /SSH fixture offline/);
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+});
+
+test('a task preset only launches after explicit Start and required draft confirmation', async t => {
+  const data = localinferFixture(), id = 'llamacpp-profile';
+  const preset = { name: 'Fast', updatedAt: '2026-12-18T08:00:00.000Z' };
+  data.models.find(model => model.id === id).launchPresets = [preset];
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  api.handlers.set('/launch', () => reply({ ok: true, id, status: 'starting' }));
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const field = (key, value) => element(view(), node => node.props[key] === value);
+  openCard(view, 'qwen');
+  tab(view, 'li-detail-test');
+  field('id', 'ninfer-task-model').props.onChange({ target: { value: id } });
+  controller.edit(id, { port: '9054' });
+  field('data-preset-switch', id).props.onChange({ target: { value: preset.name } });
+  tab(view, 'li-detail-logs');
+  assert.equal(field('data-preset-switch', id).props.value, preset.name);
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+  await field('data-task-action', 'start').props.onClick();
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+  await field('data-preset-start-confirm', id).props.onClick();
+  assert.deepEqual(api.calls.filter(call => call.method === 'POST').map(call => call.body), [{ id, action: 'start-preset', ...preset }]);
+  assert.equal(controller.getSnapshot().drafts[id].value.port, '9054');
+});
+
+test('Studio and the active log pane each own their watcher and release it on unmount', async t => {
+  const { controller, React, render, exports } = setup();
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const active = new Set();
+  const watch = key => { active.add(key); return () => active.delete(key); };
+  const observed = { ...controller, watchStudio: () => watch('studio'), watchLogs: id => watch('logs:' + id) };
+  const hooks = { Studio: new Set() };
+  React.useEffect = (effect, deps) => {
+    if (deps?.[0] === observed && React.componentName === 'Studio' && deps.length === 1) hooks.Studio.add(effect);
+    if (deps?.[0] === observed && React.componentName === 'Logs') hooks.Logs = effect;
+  };
+  const view = () => render(React.createElement(exports.Studio, { controller: observed }));
+  controller.openModel('qwen');
+  unique(view(), 'id', 'li-detail-logs').props.onClick();
+  assert.equal(hooks.Logs, undefined);
+  const cleanup = [...hooks.Studio].map(effect => effect());
+  assert.deepEqual([...active], ['studio']);
+  view();
+  const closeLogs = hooks.Logs(); assert.deepEqual([...active], ['studio', 'logs:qwen']);
+  closeLogs(); assert.deepEqual([...active], ['studio']);
+  for (const leave of cleanup.reverse()) leave();
+  assert.equal(active.size, 0);
+});
+
+test('an import remount restores editable local inputs without credentials or an endpoint approval', async t => {
+  const { controller, React, render, exports, api } = setup();
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const importDraft = { current: null };
+  const draft = { ...exports.makeModelImportDraft(api.data, 'ninfer'), name: 'safe name', modelPath: '/fixture/model',
+    apiKey: 'secret-fixture', baseUrl: 'https://secret-fixture@example.invalid', remoteModelId: 'private-model',
+    options: { threads: '24', 'api-key': 'secret-fixture', 'hf-token': 'secret-fixture' } };
+  let save;
+  React.useEffect = (effect, deps) => { if (deps?.includes(importDraft)) save = effect; };
+  const form = savedDraft => React.createElement(exports.ModelImport, { controller, state: controller.getSnapshot(), initialBackend: 'ninfer', importDraft, savedDraft });
+  render(form(draft), 'first'); save();
+  assert.doesNotMatch(JSON.stringify(importDraft.current), /secret-fixture|private-model/);
+  assert.deepEqual(json(importDraft.current.options), { threads: '24' });
+  const reopened = render(form(), 'reopened');
+  assert.equal(element(reopened, node => node.props.name === 'importName').props.value, draft.name);
+  assert.equal(element(reopened, node => node.props.name === 'importModelPath').props.value, draft.modelPath);
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+});
+
+test('empty and stale model routes cannot run a task on a missing or different model and recover via the library', async t => {
+  const data = fixture(); data.models = [];
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const field = id => element(view(), node => node.props.id === id);
+  for (const task of ['test', 'logs']) {
+    assert.equal(controller.openModel('qwen', task), false);
+    assert.equal(field('ninfer-tab-parameters').props['aria-selected'], true);
+    assert.match(strings(unique(view(), 'data-localinfer-empty', 'workspace')), /导入模型/);
+    assert.match(strings(field('ninfer-tab-deployments')), /多机部署/);
+    assert.equal(elements(view(), node => node.props.id === 'ninfer-task-model' || node.props['data-task-action']).length, 0);
+  }
+  api.data.models = [{ ...fixture().models[0], id: 'cluster', deploymentId: 'cluster' }];
+  await controller.refresh(true);
+  const empty = unique(view(), 'data-localinfer-empty', 'workspace');
+  assert.match(strings(empty), /导入模型.*多机部署/);
+  element(empty, node => node.type === 'button' && strings(node) === '多机部署').props.onClick();
+  assert.equal(field('ninfer-tab-deployments').props['aria-selected'], true);
+  tab(view, 'ninfer-tab-parameters');
+  for (const task of ['test', 'logs']) {
+    api.data.models = fixture().models;
+    await controller.refresh(true);
+    openCard(view, 'draft/2');
+    tab(view, 'li-detail-' + task);
+    assert.equal(field('ninfer-task-model').props.value, 'draft/2');
+    api.data.models.pop();
+    await controller.refresh(true);
+    assert.match(strings(view()), /该配置已移除或已隐藏/);
+    assert.equal(elements(view(), node => node.props.id === 'ninfer-prompt' || node.props.id === 'ninfer-task-model' || node.props['data-task-action']).length, 0);
+    backToLibrary(view);
+  }
+  openCard(view, 'qwen');
+  tab(view, 'li-detail-test');
+  assert.equal(field('ninfer-task-model').props.value, 'qwen');
+  assert.equal(element(view(), node => node.type === 'button' && strings(node) === '发送测试').props.disabled, true);
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+});
+
+test('test requests enforce 1–32768 and retain the submitted prompt and result only for their binding', async t => {
+  const data = fixture();
+  Object.assign(data.models[0], { status: 'running', launchPreference: { identity: 'original', revision: 'r1' } });
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const field = id => element(view(), node => node.props.id === id);
+  const change = (id, value) => field(id).props.onChange({ target: { value } });
+  const send = () => element(view(), node => node.type === 'button' && strings(node) === '发送测试');
+  const responses = () => elements(view(), node => node.props['data-test-result']);
+  openCard(view, 'qwen');
+  tab(view, 'li-detail-test');
+  const tokens = 'ninfer-test-max-tokens';
+  assert.equal(field(tokens).props.min, 1); assert.equal(field(tokens).props.max, 32768);
+  change('ninfer-prompt', '  checked request  ');
+  for (const value of ['0', '0.5', '32769', '']) {
+    change(tokens, value);
+    assert.equal(send().props.disabled, true);
+    assert.match(strings(field('ninfer-test-hint')), /1–32768/);
+    assert.equal(await controller.test('qwen', 'bad request', value), false);
+  }
+  assert.equal(api.calls.some(call => call.path === '/test'), false);
+  change(tokens, '32768'); assert.equal(send().props.disabled, false);
+  await send().props.onClick();
+  assert.deepEqual(api.calls.find(call => call.path === '/test').body, { id: 'qwen', prompt: 'checked request', maxTokens: 32768 });
+  assert.match(strings(responses()), /模型输出.*Qwen3 30B.*你好，来自本地模型/);
+  change('ninfer-prompt', 'unsent draft'); change(tokens, '1');
+  tab(view, 'li-detail-logs'); tab(view, 'li-detail-test');
+  assert.equal(field('ninfer-prompt').props.value, 'unsent draft'); assert.equal(field(tokens).props.value, '1');
+  assert.match(strings(responses()), /上次成功的结果.*32768.*checked request/);
+  change('ninfer-task-model', 'draft/2');
+  assert.equal(responses().length, 0); assert.notEqual(field('ninfer-prompt').props.value, 'unsent draft');
+  change('ninfer-task-model', 'qwen');
+  assert.equal(field('ninfer-prompt').props.value, 'unsent draft'); assert.equal(responses().length, 1);
+  api.data.models[0].launchPreference.identity = 'different-target';
+  await controller.refresh(true);
+  assert.equal(responses().length, 0); assert.notEqual(field('ninfer-prompt').props.value, 'unsent draft');
+  assert.equal(api.calls.filter(call => call.method === 'POST').length, 1);
+});
+
+test('logs stop following when scrolled back and copy matches separately from the complete buffer', async t => {
+  const { controller, api, React, render, exports, sandbox } = setup();
+  t.after(() => controller.dispose());
+  const copied = [], logs = ['First MATCH', 'other', 'last match'];
+  sandbox.navigator = { clipboard: { writeText(value) { copied.push(value); } } };
+  api.handlers.set('/logs?model=qwen', () => reply({ logs }));
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  openCard(view, 'qwen');
+  const filter = () => element(view(), node => node.props['aria-label'] === '筛选日志');
+  const content = () => element(view(), node => node.props['aria-label'] === '日志内容');
+  const copy = scope => element(view(), node => node.props['data-log-copy'] === scope);
+  const toggle = title => element(element(view(), node => node.type === 'label' && strings(node) === title), node => node.props.type === 'checkbox');
+  tab(view, 'li-detail-logs'); await controller.refreshLogs('qwen');
+  filter().props.onChange({ target: { value: ' mAtch ' } });
+  toggle('自动换行').props.onChange({ target: { checked: true } });
+  content().props.onScroll({ currentTarget: { scrollHeight: 800, clientHeight: 300, scrollTop: 499 } });
+  assert.equal(toggle('跟随最新').props.checked, true);
+  content().props.onScroll({ currentTarget: { scrollHeight: 800, clientHeight: 300, scrollTop: 50 } });
+  logs.push('new'); await controller.refreshLogs('qwen'); tab(view, 'li-detail-test'); tab(view, 'li-detail-logs');
+  assert.equal(toggle('跟随最新').props.checked, false);
+  assert.equal(toggle('自动换行').props.checked, true);
+  assert.equal(filter().props.value, ' mAtch ');
+  assert.equal(strings(content()), 'First MATCH\nlast match');
+  await copy('filtered').props.onClick(); await copy('all').props.onClick();
+  assert.deepEqual(copied, ['First MATCH\nlast match', logs.join('\n')]);
+  filter().props.onChange({ target: { value: 'missing' } });
+  assert.equal(copy('filtered').props.disabled, true); assert.equal(copy('all').props.disabled, false);
+  element(view(), node => node.type === 'button' && strings(node) === '回到最新并跟随').props.onClick();
+  assert.equal(toggle('跟随最新').props.checked, true);
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+});
+
+test('sidebar announces manual saves, honors selected locks and keeps Refresh status distinct from retrying a mutation', async t => {
+  const data = fixture();
+  Object.assign(data.models[1], { connectMode: 'endpoint', baseUrl: 'https://example.invalid', remoteModelId: 'visible', status: 'stopped' });
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const guarded = { ...controller, busyFor: id => id === 'qwen' };
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const opened = [];
+  const quick = wide => element(render(React.createElement(exports.QuickAction, { controller: guarded, wide,
+    open() { opened.push(controller.getSnapshot().view.id); } })),
+    node => node.props.className === 'ninfer-quick-button');
+  const review = async id => {
+    const collapsed = quick(false);
+    assert.equal(collapsed.props['aria-label'], '打开本地推理面板');
+    assert.equal(collapsed.props.title, '打开本地推理面板');
+    assert.ok(!collapsed.props.disabled);
+    await collapsed.props.onClick();
+    assert.ok(unique(view(), 'data-model-detail', id));
+    assert.equal(api.calls.some(call => call.method === 'POST'), false);
+    backToLibrary(view);
+  };
+  controller.edit('qwen', { port: '9000' });
+  assert.equal(quick(true).props['aria-label'], '保存并加载 Qwen3 30B');
+  assert.equal(quick(true).props.disabled, true);
+  await review('qwen');
+  assert.equal(controller.getSnapshot().drafts.qwen.value.port, '9000');
+  controller.select('draft/2');
+  assert.equal(quick(true).props['aria-label'], '连接服务 草稿模型');
+  await review('draft/2');
+  controller.edit('draft/2', { remoteModelId: 'new-id' });
+  assert.equal(quick(true).props['aria-label'], '保存并连接 草稿模型');
+  assert.equal(strings(quick(true)), '保存并连接'); assert.equal(quick(true).props.disabled, false);
+  await review('draft/2');
+  assert.equal(controller.getSnapshot().drafts['draft/2'].value.remoteModelId, 'new-id');
+  assert.deepEqual(opened, ['qwen', 'draft/2', 'draft/2']);
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+  controller.select('qwen');
+  api.handlers.set('/configure', () => reply({ error: { message: '配置错误' } }, 409));
+  assert.equal(await controller.save('qwen'), false);
+  const alert = element(view(), node => node.props.className === 'ninfer-notice ninfer-notice--error');
+  assert.match(strings(alert), /配置错误.*刷新状态/); assert.doesNotMatch(strings(alert), /重试/);
+  await element(alert, node => node.type === 'button' && strings(node) === '刷新状态').props.onClick();
+  assert.equal(api.calls.filter(call => call.method === 'POST').length, 1);
+  assert.match(strings(element(view(), node => node.type === 'footer')), /状态更新于/);
+});
+
+test('collapsed footer opens preset and script reviews without launching or silently saving', async t => {
+  const data = localinferFixture(), id = 'llamacpp-profile';
+  const preset = { name: 'Fixture', updatedAt: '2026-12-18T06:01:00.000Z' };
+  const script = '/isolated/llama-server -m /models/llamacpp';
+  Object.assign(data.models.find(model => model.id === id), { launchPresets: [preset], launchScript: script });
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  let opens = 0;
+  const review = async () => {
+    const footer = render(React.createElement(exports.QuickAction, { controller, wide: false, open() { opens++; } }));
+    const button = unique(footer, 'className', 'ninfer-quick-button');
+    assert.equal(button.props['aria-label'], '打开本地推理面板');
+    assert.ok(!button.props.disabled);
+    await button.props.onClick();
+    assert.ok(unique(view(), 'data-model-detail', id));
+    assert.equal(api.calls.some(call => call.method === 'POST'), false);
+  };
+  controller.select(id);
+  await controller.selectCardPreset(id, false, preset);
+  await review();
+  assert.equal(unique(view(), 'data-preset-switch', id).props.value, preset.name);
+  await controller.selectCardPreset(id, false, { mode: 'manual' });
+  assert.equal(unique(view(), 'data-preset-switch', id).props.value, '');
+  tab(view, 'li-detail-script');
+  const edited = script + ' --threads 12';
+  unique(view(), 'id', 'localinfer-launch-argv').props.onChange({ target: { value: edited } });
+  backToLibrary(view);
+  await review();
+  assert.equal(unique(tab(view, 'li-detail-script'), 'id', 'localinfer-launch-argv').props.value, edited);
+  assert.equal(opens, 2);
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
 });
 
 test('a newer status response wins over an older aborted response', async () => {
@@ -541,7 +1086,7 @@ test('DSH language changes repaint LocalInfer without dropping unsaved parameter
     const view = () => render(panel());
     const field = (tree) => element(tree, (node) => node.props.id === 'ninfer-option-threads');
     const settings = (tree) => strings(element(tree, (node) => node.props.id === 'ninfer-tab-settings'));
-    const chineseView = view();
+    const chineseView = openCard(view, 'qwen');
     assert.equal(chineseView.props.lang, 'zh-CN');
     assert.equal(settings(chineseView), '设置');
     field(chineseView).props.onChange({ target: { value: '12' } });
@@ -553,7 +1098,8 @@ test('DSH language changes repaint LocalInfer without dropping unsaved parameter
     assert.equal(englishView.props.lang, 'en');
     assert.equal(settings(englishView), 'Settings');
     assert.match(strings(englishView), /Compute threads/);
-    assert.match(strings(englishView), /Resource usage/);
+    assert.equal(unique(englishView, 'className', 'li-global-resources').props['aria-label'], 'Resource overview');
+    assert.match(strings(englishView), /Model resource budget/);
     assert.equal(field(englishView).props.value, '12');
 
     document.documentElement.lang = 'zh-CN';
@@ -573,9 +1119,11 @@ test('native React view renders every schema flag, real hardware values, paths a
   const { controller, render, React, exports } = setup();
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  let tree = view();
+  let tree = tab(view, 'ninfer-tab-hardware');
   assert.match(strings(tree), /NVIDIA GB10/);
   assert.match(strings(tree), /128 GiB/);
+  tab(view, 'ninfer-tab-parameters');
+  tree = openCard(view, 'qwen');
   assert.equal(strings(element(tree, (node) => node.props.id === 'ninfer-tab-settings')), '设置');
   assert.match(strings(tree), /--new-option/);
   assert.match(strings(tree), /--future/);
@@ -618,6 +1166,7 @@ test('context and KV have 128K/256K/1M/4M presets and concurrency has 1/2/4/8', 
   await controller.refresh();
   assert.deepEqual(json(exports.numericSpec(data.schema.at(-1), '1').presets), [1, 2, 4, 8]);
   assert.deepEqual(json(exports.numericSpec(data.schema.find((field) => field.key === 'max-context'), '262144').presets), [131072, 262144, 1048576, 4194304]);
+  controller.openModel('qwen');
   let tree = render(React.createElement(exports.Studio, { controller }));
   const option = element(tree, (node) => node.props.className === 'ninfer-parameter' && strings(node).includes('--max-context'));
   assert.equal(elements(option, (node) => node.type === 'input' && node.props.type === 'range').length, 1);
@@ -625,9 +1174,116 @@ test('context and KV have 128K/256K/1M/4M presets and concurrency has 1/2/4/8', 
   element(option, (node) => node.type === 'button' && strings(node) === '4M').props.onClick();
   assert.equal(exports.buildPatch(controller.getSnapshot().drafts.qwen.value, data.schema).options['max-context'], 4194304);
   tree = render(React.createElement(exports.Studio, { controller }));
-  const group = element(tree, (node) => node.type === 'details' && node.props['aria-label'] === '上下文与 KV');
+  const group = element(tree, (node) => node.type === 'details' && node.props['aria-label'] === '常用参数');
   assert.equal(group.props.open, true);
+  assert.ok(unique(group,'id','ninfer-option-max-context'));
+  assert.ok(unique(group,'id','ninfer-option-max-concurrency'));
+  assert.equal(unique(tree,'data-parameter-group','模型与上下文').props.open,false);
   controller.dispose();
+});
+
+test('every backend parameter is reachable once: only common opens initially and expanding all does not edit the draft',async t=>{
+  const {backendSchemas}=await import('../lib/backends.js');
+  const schemas=backendSchemas();
+  for (const [type,catalog] of Object.entries(schemas)) {
+    if(type==='openai-compatible')continue;
+    const data=fixture(), target=data.models[0];
+    Object.assign(target,{engineType:type,options:{},engineExists:true});
+    data.schemas=schemas;
+    const {controller,api,exports,React,render}=setup(data);t.after(()=>controller.dispose());
+    await controller.refresh();controller.openModel(target.id);
+    const view=()=>render(React.createElement(exports.Studio,{controller}));
+    const before=controller.getSnapshot().drafts.qwen;
+    const groups=tree=>elements(tree,n=>n.props['data-parameter-group']);
+    const visual=tree=>elements(tree,n=>n.props['data-option-key']);
+    const page=view();const initial=groups(page).filter(item=>item.props.open);
+    assert.deepEqual(initial.map(n=>n.props['data-parameter-group']),['常用参数'],type);
+    const frequent=visual(initial[0]).map(n=>n.props['data-option-key']);
+    assert(frequent.length>0 && frequent.length<=8,type);
+    if (type==='llamacpp')assert.deepEqual(frequent,['ctx-size','parallel','n-predict','temp','top-p','top-k','min-p','n-gpu-layers']);
+    assert.equal(groups(page).some(item=>item.props.open && item.props['data-parameter-group']!=='常用参数'),false);
+    unique(page,'data-parameter-display','all').props.onClick();
+    const all=view(); assert.ok(groups(all).every(n=>n.props.open));
+    const rows=visual(all);
+    assert.deepEqual(rows.map(n=>n.props['data-option-key']).sort(),catalog.map(row=>row.key).sort(),type);
+    for (const row of rows) {
+      const key=row.props['data-option-key'];
+      const input=unique(row,'id','ninfer-option-'+encodeURIComponent(key));
+      assert(['input','select','textarea'].includes(input.type),`${type}: ${key}`);
+      if (!row.props['data-managed']) assert.ok(!input.props.readOnly,`${type}: ${key}`);
+    }
+    unique(all,'data-parameter-display','none').props.onClick();assert(groups(view()).every(n=>!n.props.open));
+    unique(view(),'data-parameter-display','common').props.onClick();assert.deepEqual(groups(view()).filter(n=>n.props.open).map(n=>n.props['data-parameter-group']),['常用参数']);
+    assert.strictEqual(controller.getSnapshot().drafts.qwen,before);
+    assert(!api.calls.some(r=>r.method==='POST'));
+  }
+});
+
+test('filtered schema, default runtime extras and unsaved resets share a lossless editor through selection and collapse',async t=>{
+  const {backendSchemas}=await import('../lib/backends.js');
+  const data=fixture();data.schemas=backendSchemas();
+  const fields=data.schemas.llamacpp;
+  const excluded=new Set(['mmap','mlock','no-mmap','direct-io','no-direct-io','defrag-thold','fit-unified-limit','fit-device-limit','fim-qwen-1']);
+  const supported=fields.filter(field=>!excluded.has(field.key));
+  const model=data.models[0];
+  Object.assign(model,{engineType:'llamacpp',engineExists:true,schema:supported,resolvedRuntime:{id:'default-gguf'},
+    options:{temp:0.6,'top-k':20,'memory-limit':'0020','future-count':3,'future-switch':false}});
+  data.runtimes=[{id:'default-gguf',backendId:'llamacpp',status:'ready',flags:[...supported.map(row=>row.key),'memory-limit','extra-scale','extra-optional'],parameterExtras:[
+    {key:'memory-limit',type:'number'},{key:'extra-scale',type:'number',step:0.1},{key:'extra-optional',type:'string',flexible:true},{key:'temp',type:'string'}]}];
+  const {controller,api,React,render,exports}=setup(data);t.after(()=>controller.dispose());
+  await controller.refresh();controller.openModel(model.id);
+  const view=()=>render(React.createElement(exports.Studio,{controller}));
+  const by=(attr,key)=>unique(view(),attr,key);
+  const edit=(key,value)=>by('id','ninfer-option-'+key).props.onChange({target:{value}});
+  const find=value=>by('aria-label','搜索引擎参数').props.onChange({target:{value}});
+  const group=name=>by('data-parameter-group',name);
+  assert.equal(group('当前运行时未报告').props.open,false);
+  find('--no_mmap');assert.ok(group('当前运行时未报告').props.open);assert.equal(by('id','ninfer-option-no-mmap').type,'select');
+  find('温度');assert.ok(by('id','ninfer-option-temp'));find('');
+  assert.equal(group('当前运行时未报告').props.open,false);
+  find('extra-scale');edit('extra-scale','0.25');find('future-count');edit('future-count','8');
+  assert.equal(by('id','ninfer-option-future-count').props.type,'number');
+  find('extra-optional');element(by('data-option-key','extra-optional'),n=>n.props.type==='checkbox').props.onChange({target:{checked:true}});
+  find('future-switch');unique(by('data-option-key','future-switch'),'className','ninfer-field-reset').props.onClick();
+  find('');edit('temp','0.6');edit('top-k','0');
+  const only=element(view(),n=>n.type==='button'&&strings(n)==='仅看修改（5）');only.props.onClick();
+  assert.deepEqual(elements(view(),n=>n.props['data-option-key']).map(n=>n.props['data-option-key']).sort(),['extra-optional','extra-scale','future-count','future-switch','top-k'].sort());
+  by('data-parameter-display','common').props.onClick();
+  assert.ok(await controller.save('qwen'));
+  const posts=api.calls.filter(row=>row.method==='POST');assert.deepEqual(posts.map(r=>r.path),['/configure']);
+  assert.deepEqual(posts[0].body.patch.options,{temp:0.6,'top-k':0,'memory-limit':'0020','extra-scale':0.25,'extra-optional':true,'future-count':8});
+});
+
+test('CLI spelling aliases share the same numeric value and reset without creating duplicate arguments',async t=>{
+  const data=fixture();data.schemas=(await import('../lib/backends.js')).backendSchemas();
+  Object.assign(data.models[0],{engineType:'llamacpp',engineRuntimeId:'r',options:{'n-gpu-layers':0,temp:0.5,'n-predict':256,'optional-mode':true}});
+  data.runtimes=[{id:'r',status:'ready',backendId:'llamacpp',parameterExtras:[{key:'optional-mode',type:'string',flexible:true}]}];
+  const {controller,api,exports,React,render}=setup(data);t.after(()=>controller.dispose());
+  await controller.refresh();controller.openModel('qwen');
+  const view=()=>render(React.createElement(exports.Studio,{controller}));
+  const field=k=>unique(view(),'id','ninfer-option-'+k);
+  unique(view(),'data-parameter-display','all').props.onClick();
+  for(const [alias,key,value] of [['gpu-layers','n-gpu-layers','32'],['predict','n-predict','8192'],['temperature','temp','0.75']]) {
+    field(alias).props.onChange({target:{value}});
+    assert.equal(field(key).props.value,value);assert.equal(field(alias).props.value,value);
+    assert(!Object.hasOwn(controller.getSnapshot().drafts.qwen.value.options,alias));
+  }
+  const row=unique(view(),'data-option-key','optional-mode');
+  const bare=element(row,n=>n.props.type==='checkbox');assert.equal(bare.props.checked,true);
+  bare.props.onChange({target:{checked:false}});field('optional-mode').props.onChange({target:{value:'0.125'}});
+  assert.equal(await controller.save('qwen'),true);
+  assert.deepEqual(api.calls.find(r=>r.path==='/configure').body.patch.options,{'n-gpu-layers':32,temp:0.75,'n-predict':8192,'optional-mode':'0.125'});
+});
+
+test('SSH editors expose the remote allowlist without binding local runtime extras or credentials',async t=>{
+  const data=fixture();data.schemas=(await import('../lib/backends.js')).backendSchemas();
+  Object.assign(data.models[0],{remoteManaged:true,nodeId:'peer',engineType:'llamacpp',options:{'ctx-size':8192},remoteTuningKeys:['ctx-size','top-p','temp','remote-feature']});
+  const {controller,api,exports,React,render}=setup(data);t.after(()=>controller.dispose());
+  await controller.refresh();controller.openModel('qwen');
+  const view=()=>render(React.createElement(exports.Studio,{controller}));
+  unique(view(),'data-parameter-display','all').props.onClick();
+  assert.deepEqual(elements(view(),n=>n.props['data-option-key']).map(n=>n.props['data-option-key']).sort(),data.models[0].remoteTuningKeys.slice().sort());
+  assert(!api.calls.some(row=>row.method==='POST'));
 });
 
 test('engine groups collapse by category and dynamic model catalogs are not limited to three entries', async () => {
@@ -636,12 +1292,24 @@ test('engine groups collapse by category and dynamic model catalogs are not limi
   for (let index = 0; index < 5; index++) data.models.push({ ...data.models[0], id: 'extra-' + index, name: '派生模型 ' + index, options: {} });
   const { controller, exports, React, render } = setup(data);
   await controller.refresh();
-  const tree = render(React.createElement(exports.Studio, { controller }));
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  let tree = view();
   assert.equal(elements(tree, (node) => node.type === 'article' && String(node.props.className).includes('ninfer-model')).length, 7);
+  tree = openCard(view, 'qwen');
   const groups = elements(tree, (node) => node.type === 'details' && String(node.props.className).includes('ninfer-parameter-group'));
   assert.ok(groups.length >= 8);
   assert.ok(groups.every((group) => group.props.open === false));
-  assert.match(strings(tree), /--dynamic-209/);
+  assert.doesNotMatch(strings(tree), /--dynamic-209/);
+  const group = () => element(view(), node => node.type === 'details' && node.props['aria-label'] === '扩展分类 1');
+  group().props.onToggle({ currentTarget: { open: true } });
+  assert.match(strings(view()), /--dynamic-209/);
+  group().props.onToggle({ currentTarget: { open: false } });
+  assert.doesNotMatch(strings(view()), /--dynamic-209/);
+  element(view(), node => node.props['aria-label'] === '搜索引擎参数').props.onChange({ target: { value: '--dynamic-209' } });
+  const result = view();
+  assert.match(strings(result), /--dynamic-209/);
+  assert.doesNotMatch(strings(result), /--dynamic-201/);
+  assert.equal(element(result, node => node.props.id === 'ninfer-option-dynamic-209').type, 'select');
   controller.dispose();
 });
 
@@ -700,6 +1368,7 @@ test('unified memory graph uses one physical pool and node capacities are never 
   assert.equal(view.denominator, 128); assert.equal(view.known, 24);
   assert.equal(exports.nodeResources(data.resources, 'spark-2').hardware.physicalCapacityBytes, 64 * 1024 ** 3);
   assert.equal(exports.nodeResources({ hardware: data.hardware }, 'spark-2'), null);
+  controller.openModel('qwen');
   const tree = render(React.createElement(exports.Studio, { controller }));
   const plan = element(tree, (node) => node.props.className === 'ninfer-resource-plan');
   assert.match(strings(plan), /64 GiB 统一内存/);
@@ -724,6 +1393,7 @@ test('node edits preserve or explicitly clear secrets and never promote configur
   assert.equal(call.body.action, 'upsert'); assert.equal(call.body.node.id, 'spark-2');
   api.data.nodes = [{ id: 'spark-2', name: 'Spark 02', kind: 'endpoint', enabled: true, rpcEndpoint: 'spark02:50052', models: [{ id: 'remote' }], capabilities: { rpcConfigured: true, managedLifecycle: false }, health: { status: 'healthy' } }];
   api.data.cluster = { rpc: { clientSupported: false, workerAvailable: false } }; await controller.refresh();
+  controller.navigate('deployments', 'nodes');
   const tree = render(React.createElement(exports.Studio, { controller }));
   assert.match(strings(tree), /llama RPC 当前不可用/);
   const card = element(tree, (node) => node.props.className === 'ninfer-node-card');
@@ -735,6 +1405,7 @@ test('remote placement can load without a local engine or local artifact and is 
   const data = fixture(); data.engine.exists = false; data.models[0].available = false;
   const { controller, api, exports, React, render } = setup(data); await controller.refresh();
   controller.edit('qwen', { nodeId: 'spark-2', remoteModelId: 'remote/actual-id', engineType: 'llamacpp', enginePath: '/remote/llama-server' });
+  controller.openModel('qwen');
   const tree = render(React.createElement(exports.Studio, { controller }));
   const deployment = element(tree, (node) => node.props.className === 'ninfer-deployment');
   const start = element(deployment, (node) => node.type === 'button' && strings(node) === '保存并加载');
@@ -752,16 +1423,21 @@ test('RPC selection requires the verified native capability and selects the dedi
   data.nodes = [{ id: 'local', name: '本机', kind: 'local', hardware: { ...data.hardware, memoryKind: 'unified' } }, { id: 'spark-2', name: 'Spark 02', kind: 'ssh', rpcEndpoint: '[fd00::2]:50052', rpcWorker: { status: 'running' }, hardware: { memoryKind: 'unified', memoryTotalBytes: 64 * 1024 ** 3, memoryAvailableBytes: 40 * 1024 ** 3 } }];
   const { controller, api, exports, render, React } = setup(data); await controller.refresh();
   assert.equal(controller.setRpcNode('qwen', 'spark-2', true), false);
-  api.data.cluster.rpc.clientSupported = true; api.data.cluster.rpc.workerAvailable = true; await controller.refresh();
+  api.data.cluster.rpc.clientSupported = true; api.data.cluster.rpc.workerAvailable = false; await controller.refresh();
+  assert.equal(controller.setRpcNode('qwen', 'missing-worker', true), false);
   assert.equal(controller.setRpcNode('qwen', 'spark-2', true), true);
   const draft = controller.getSnapshot().drafts.qwen.value;
   assert.equal(draft.enginePath, '/rpc/llama-server');
   assert.deepEqual(json(draft.rpcNodeIds), ['spark-2']);
   assert.equal(api.data.models[0].enginePath, '/benchmarked/llama-server', 'runtime selection remains a draft until save');
+  controller.openModel('qwen');
   const tree = render(React.createElement(exports.Studio, { controller }));
   const resource = element(tree, (node) => node.props['aria-label'] === 'RPC 节点独立容量');
   assert.match(strings(resource), /分片用量待测/);
-  assert.equal(elements(resource, (node) => node.props.className === 'ninfer-node-memory-bar').length, 2);
+  assert.equal(elements(resource, node => node.props['data-budget-node']).length, 2);
+  assert.match(strings(unique(resource, 'data-budget-node', 'local')), /128 GiB/);
+  assert.match(strings(unique(resource, 'data-budget-node', 'spark-2')), /64 GiB/);
+  assert.equal(elements(resource, node => node.props['data-resource-ring'] === 'observed').length, 0);
   assert.equal(elements(resource, (node) => node.props['data-resource-ring'] === 'estimate').length, 0, 'do not display unsplit model budget as local allocation');
   assert.doesNotMatch(strings(resource), /192 GiB/);
   assert.equal(exports.buildPatch(draft, data.schema).rpcNodeIds[0], 'spark-2');
@@ -773,6 +1449,7 @@ test('RPC selection requires the verified native capability and selects the dedi
 test('SSH RPC-only worker controls do not require or imply an HTTP model server', async () => {
   const data = fixture(); data.nodes = [{ id: 'spark-2', name: 'RPC Worker', kind: 'ssh', enabled: true, baseURL: '', rpcEndpoint: '[fd00::2]:50052', rpcServerPath: '/opt/ggml-rpc-server', capabilities: { managedLifecycle: false, rpcManagedLifecycle: true }, rpcWorker: { status: 'stopped' }, health: { status: 'healthy' } }];
   const { controller, api, exports, render, React } = setup(data); await controller.refresh();
+  controller.navigate('deployments', 'nodes');
   const tree = render(React.createElement(exports.Studio, { controller }));
   const card = element(tree, (node) => node.props.className === 'ninfer-node-card');
   const start = element(card, (node) => node.type === 'button' && strings(node) === '启动 RPC');
@@ -858,6 +1535,7 @@ test('speculation defaults select only the supported neural modes or non-neural 
 test('toggle edits remain local, explicit off survives save and polling, and never restarts the model', async () => {
   const data = fixture(); Object.assign(data.models[0], { status: 'running', components: ['text', 'dflash2'], options: { spec: 'dflash2', 'draft-tokens': 4, 'ngram-draft-tokens': 0 }, loadedModel: { options: { spec: 'dflash2', 'draft-tokens': 4, 'ngram-draft-tokens': 0 } } });
   const { controller, api, exports, render, React } = setup(data); await controller.refresh();
+  controller.openModel('qwen');
   const tree = render(React.createElement(exports.Studio, { controller }));
   assert.match(strings(tree), /实际 · DFlash2 · 4/);
   const toggle = element(tree, (node) => node.props['aria-label'] === '启动时启用投机解码');
@@ -871,21 +1549,27 @@ test('toggle edits remain local, explicit off survives save and polling, and nev
   controller.dispose();
 });
 
-test('backend categories remember selection and drafts while the full GGUF catalog remains visible', async () => {
+test('backend filters never change selection and model detail restores both drafts across the full GGUF catalog', async () => {
   const { controller, api, exports, React, render } = setup(catalogFixture()); await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   controller.edit('qwen', { port: '9555' }); let tree = view();
-  assert.equal(elements(tree, (node) => node.type === 'article' && String(node.props.className).split(' ').includes('ninfer-model')).length, 2);
+  assert.equal(elements(tree, (node) => node.type === 'article' && String(node.props.className).split(' ').includes('ninfer-model')).length, 44);
+  assert.equal(elements(tree, node => node.props['data-model-backend'] === 'ninfer').length, 2);
   element(tree, (node) => node.props['data-model-category'] === 'llamacpp').props.onClick(); tree = view();
   assert.equal(elements(tree, (node) => node.type === 'article' && node.props['data-model-backend'] === 'llamacpp').length, 42);
   assert.match(strings(tree), /GGUF 41/);
-  element(tree, (node) => node.type === 'button' && node.props.className === 'ninfer-model-select' && strings(node).includes('GGUF 41')).props.onClick();
-  controller.edit('gguf-41', { port: '9666' }); tree = view();
+  assert.equal(controller.getSnapshot().selectedId, 'qwen');
+  openCard(view, 'gguf-41');
+  controller.edit('gguf-41', { port: '9666' }); tree = backToLibrary(view);
   element(tree, (node) => node.props['data-model-category'] === 'ninfer').props.onClick();
+  assert.equal(controller.getSnapshot().selectedId, 'gguf-41');
+  openCard(view, 'qwen');
   assert.equal(controller.getSnapshot().selectedId, 'qwen'); assert.equal(controller.getSnapshot().drafts.qwen.value.port, '9555');
-  tree = view(); element(tree, (node) => node.props['data-model-category'] === 'llamacpp').props.onClick();
+  tree = backToLibrary(view); element(tree, (node) => node.props['data-model-category'] === 'llamacpp').props.onClick();
+  assert.equal(controller.getSnapshot().selectedId, 'qwen');
+  openCard(view, 'gguf-41');
   assert.equal(controller.getSnapshot().selectedId, 'gguf-41'); assert.equal(controller.getSnapshot().drafts['gguf-41'].value.port, '9666');
-  tree = view(); element(tree, (node) => node.props['aria-label'] === '搜索模型库').props.onChange({ target: { value: 'model-41.gguf' } }); tree = view();
+  tree = backToLibrary(view); element(tree, (node) => node.props['aria-label'] === '搜索模型库').props.onChange({ target: { value: 'model-41.gguf' } }); tree = view();
   assert.equal(elements(tree, (node) => node.type === 'article' && node.props['data-model-backend'] === 'llamacpp').length, 1);
   assert.ok(!api.calls.some((call) => call.method === 'POST')); controller.dispose();
 });
@@ -896,7 +1580,7 @@ test('full library separates drafts, projectors, unknown sidecars and incomplete
   assert.equal(exports.libraryEntries(data.library, 'incomplete', '').length, 2, 'unknown JSON sidecars are not missing shard errors');
   assert.equal(exports.libraryEntries(data.library, 'draft', '').length, 1);
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  let tree = view(); element(tree, (node) => node.props['data-model-category'] === 'library').props.onClick(); tree = view();
+  let tree = view(); unique(tree, 'data-library-open', 'files').props.onClick(); tree = view();
   assert.equal(elements(tree, (node) => node.props.className === 'ninfer-library-entry').length, 48);
   assert.match(strings(tree), /扫描未完整/); assert.match(strings(tree), /无读取权限/); assert.match(strings(tree), /分片 2 \/ 3 · 缺少 2/);
   const draft = element(tree, (node) => node.props.className === 'ninfer-library-entry' && strings(node).includes('DFlash 草稿'));
@@ -989,29 +1673,36 @@ test('runtime import errors keep the validation preview and bound-runtime deleti
 
 test('runtime editor and selector use distinct JSON fields and never label unverified CUDA as CPU-only', async () => {
   const data = catalogFixture(); data.runtimes[0].capabilities = { cuda: false, cudaEvidence: 'not-reported', rpc: true, rpcVerified: false }; data.runtimes[0].boundModelIds = ['gguf-0'];
-  const { controller, exports, React, render } = setup(data); await controller.refresh(); controller.select('gguf-0');
-  const view = () => render(React.createElement(exports.Studio, { controller })); let tree = view();
+  const { controller, exports, React, render } = setup(data); await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  let tree = enginePage(view, 'runtimes');
   assert.match(strings(tree), /CUDA 未报告/); assert.doesNotMatch(strings(tree), /仅CPU|GPU 已验证/);
   const registered = element(tree, (node) => node.props.className === 'ninfer-runtime-item' && strings(node).includes('自定义 A'));
   assert.equal(element(registered, (node) => node.type === 'button' && strings(node) === '移除登记').props.disabled, true);
   element(tree, (node) => node.type === 'button' && strings(node) === '导入运行时').props.onClick(); tree = view();
   assert.ok(element(tree, (node) => node.props.id === 'ninfer-runtime-json-env'));
+  assert.equal(elements(tree, node => node.props.id === 'ninfer-json-env').length, 0);
+  const ids = tree => elements(tree, node => typeof node.props.id === 'string').map(node => node.props.id);
+  assert.equal(new Set(ids(tree)).size, ids(tree).length, 'runtime control IDs must be unique');
+  tab(view, 'ninfer-tab-parameters');
+  tree = openCard(view, 'gguf-0');
+  assert.equal(elements(tree, node => node.props.id === 'ninfer-runtime-json-env').length, 0);
   assert.ok(element(tree, (node) => node.props.id === 'ninfer-json-env'));
   assert.ok(element(tree, (node) => node.props.id === 'ninfer-model-runtime'));
-  const ids = elements(tree, (node) => typeof node.props.id === 'string').map((node) => node.props.id);
-  assert.equal(new Set(ids).size, ids.length, 'runtime and model editors must not duplicate control IDs');
+  assert.equal(new Set(ids(tree)).size, ids(tree).length, 'model control IDs must be unique');
   controller.dispose();
 });
 
 test('remote node models cannot bind a local registry runtime or claim its actual version', async () => {
   const data = catalogFixture(); Object.assign(data.models.find((model) => model.id === 'gguf-0'), { nodeId: 'remote', engineRuntimeId: 'run-a' });
-  const { controller, exports, React, render } = setup(data); await controller.refresh(); controller.select('gguf-0');
-  const tree = render(React.createElement(exports.Studio, { controller }));
-  assert.equal(element(tree, (node) => node.props.id === 'ninfer-model-runtime').props.disabled, true);
-  const profile = element(tree, (node) => node.type === 'article' && String(node.props.className).split(' ').includes('ninfer-model') && strings(node).includes('GGUF 0'));
-  assert.match(strings(profile), /GGUF 0 未加载 llama.cpp/);
+  const { controller, exports, React, render } = setup(data); await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const profile = unique(view(), 'data-model-id', 'gguf-0');
+  assert.match(strings(profile), /GGUF 0 llama\.cpp · remote 未加载/);
   assert.equal(element(profile, (node) => node.props.className === 'localinfer-remote-icon').props.title, '远端 · remote');
   assert.doesNotMatch(strings(profile), /远端运行时|自定义 A/);
+  const tree = openCard(view, 'gguf-0');
+  assert.equal(unique(tree, 'id', 'ninfer-model-runtime').props.disabled, true);
   assert.match(strings(tree), /本机登记不代表远端实际版本/);
   controller.dispose();
 });
@@ -1034,6 +1725,7 @@ test('SSH node editors preserve an optional absolute Node.js path and endpoint n
   const draft = exports.makeNodeDraft(data.nodes[0]); assert.equal(draft.nodePath, data.nodes[0].nodePath);
   draft.nodePath = ' /opt/remote/node '; assert.equal(exports.nodePatch(draft).nodePath, '/opt/remote/node');
   assert.equal(Object.hasOwn(exports.nodePatch({ ...draft, kind: 'endpoint' }), 'nodePath'), false);
+  controller.navigate('deployments', 'nodes');
   const view = () => render(React.createElement(exports.Studio, { controller })); let tree = view();
   const card = element(tree, (node) => node.props.className === 'ninfer-node-card');
   element(card, (node) => node.type === 'button' && strings(node) === '编辑').props.onClick(); tree = view();
@@ -1165,53 +1857,139 @@ test('the deployment tab remains available without runtime models and missing AP
   const cards = elements(tree, (node) => node.props.className === 'ninfer-deploy-model'); assert.equal(cards.length, 0);
   assert.doesNotMatch(strings(tree), /GLM-5.3 Flash|Qwen3.8 Flash Next|DeepSeek V4.1 Flash1017/);
   assert.match(strings(tree), /尚无已读取的部署目标/);
-  assert.match(strings(tree), /尚未提供双机部署 API/);
+  assert.match(strings(tree), /尚未提供多机部署 API/);
   assert.equal(elements(tree, (node) => node.props['data-deployment-action']).length, 0);
   assert.equal(elements(tree, (node) => node.type === 'progress' || node.props['data-deployment-plan'] || node.props['data-deployment-topology']).length, 0);
   assert.equal(api.calls.some((call) => call.method === 'POST'), false); assert.equal(controller.getSnapshot().error, '');
   controller.dispose();
 });
 
-test('the new tab follows native keyboard navigation and leaves the ordinary tab as the initial selection', async () => {
+test('the five primary pages share a single resource header without a sidebar or a model budget', async t => {
+  const { controller, exports, React, render, api } = setup(localinferFixture());
+  t.after(() => controller.dispose());
+  attachDeployments(api);
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const pages = ['parameters', 'deployments', 'engines', 'hardware', 'settings'];
+  assert.equal(unique(view(), 'id', 'ninfer-tab-parameters').props['aria-selected'], true);
+  for (const page of pages) {
+    tab(view, 'ninfer-tab-' + page);
+    await flush();
+    const tree = view();
+    const tabs = elements(tree, node => node.props.role === 'tab' && node.props.id.startsWith('ninfer-tab-'));
+    assert.deepEqual(tabs.map(node => node.props.id), pages.map(key => 'ninfer-tab-' + key));
+    assert.deepEqual(tabs.filter(node => node.props['aria-selected']).map(node => node.props.id), ['ninfer-tab-' + page]);
+    const header = elements(tree, node => String(node.props.className).split(' ').includes('li-global-resources'));
+    assert.equal(header.length, 1);
+    assert.equal(header[0].props['data-mode'], 'full');
+    const pane = unique(tree, 'id', 'ninfer-pane-' + page);
+    assert.ok(flatten(tree).indexOf(header[0]) < flatten(tree).indexOf(pane));
+    assert.equal(elements(tree, node => node.type === 'aside' || node.props['data-budget-source'] ||
+      node.props['data-resource-ring'] === 'estimate' || node.props.className === 'localinfer-model-workspace').length, 0);
+    assert.equal(elements(tree, node => node.props.id === 'localinfer-catalog-grid').length, page === 'parameters' ? 1 : 0);
+  }
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+});
+
+test('model detail mounts only the chosen section, with one model budget separate from host measurements', async t => {
+  const data = localinferFixture(), id = 'llamacpp-profile';
+  data.settings.pinnedModelIds = [id];
+  data.resources = resourceFixture(data);
+  data.models.find(model => model.id === id).launchScript = '/isolated/llama-server -m /models/llamacpp';
+  const { controller, exports, React, render, api } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const sections = ['parameters', 'script', 'test', 'logs', 'files'];
+  const detail = openCard(view, id);
+  assert.deepEqual(elements(detail, node => node.props.role === 'tab' && node.props.id.startsWith('li-detail-')).map(node => node.props.id),
+    sections.map(key => 'li-detail-' + key));
+  for (const key of sections) {
+    const pane = tab(view, 'li-detail-' + key);
+    assert.equal(pane.props.id, 'li-detail-pane-' + key);
+    const tree = view();
+    assert.equal(controller.getSnapshot().selectedId, id);
+    assert.equal(elements(tree, node => node.props.role === 'tabpanel' && node.props.id.startsWith('li-detail-pane-')).length, 1);
+    assert.equal(elements(tree, node => ['localinfer-pinned-grid', 'localinfer-catalog-grid'].includes(node.props.id)).length, 0);
+    assert.equal(elements(tree, node => node.props.id === 'ninfer-option-ctx-size').length, Number(key === 'parameters'));
+    assert.equal(elements(tree, node => node.props.id === 'localinfer-launch-argv').length, Number(key === 'script'));
+    assert.equal(elements(tree, node => node.props.id === 'ninfer-prompt').length, Number(key === 'test'));
+    assert.equal(elements(tree, node => node.props['aria-label'] === '日志内容').length, Number(key === 'logs'));
+    assert.equal(elements(tree, node => node.type === 'section' && node.props.className === 'li-model-files').length, Number(key === 'files'));
+    const workspace = unique(tree, 'className', 'localinfer-model-workspace');
+    const budget = unique(workspace, 'data-budget-source', 'manual');
+    assert.equal(strings(unique(budget, 'className', 'localinfer-budget-total')), '29 GiB');
+    assert.equal(elements(workspace, node => node.props['data-resource-ring'] === 'observed').length, 0);
+    const host = unique(tree, 'data-resource-host', 'local');
+    assert.equal(strings(unique(host, 'data-resource-ring', 'observed')), '50%');
+    assert.equal(elements(host, node => node.props['data-budget-source'] || node.props['data-resource-ring'] === 'estimate').length, 0);
+  }
+  assert.equal(unique(backToLibrary(view), 'data-model-id', id).props['data-model-backend'], 'llamacpp');
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+});
+
+test('primary tabs support native Home, End and wrapping arrow navigation independently of sub-tabs', async () => {
   const { controller, exports, React, render, api } = setup(); attachDeployments(api); await controller.refresh();
-  const view = () => render(React.createElement(exports.Studio, { controller })); let tree = view();
-  const tabs = elements(tree, (node) => node.props.role === 'tab'); let focused = -1, prevented = false;
-  tabs[0].props.onKeyDown({ key: 'End', preventDefault() { prevented = true; }, currentTarget: { parentElement: { children: tabs.map((_tab, index) => ({ focus() { focused = index; } })) } } });
-  await flush(); tree = view(); assert.equal(prevented, true); assert.equal(focused, tabs.length - 1);
-  assert.equal(element(tree, (node) => node.props.id === 'ninfer-tab-settings').props['aria-selected'], true);
-  assert.equal(element(tree, (node) => node.props.id === 'ninfer-pane-settings').props['aria-labelledby'], 'ninfer-tab-settings');
-  assert.equal(elements(tree, (node) => node.props.role === 'tab' && node.props.tabIndex === 0).length, 1);
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const tabs = () => elements(view(), node => node.props.role === 'tab' && node.props.id.startsWith('ninfer-tab-'));
+  assert.equal(tabs()[0].props['aria-selected'], true);
+  for (const [key, index, page] of [['End', 4, 'settings'], ['ArrowRight', 0, 'parameters'], ['ArrowLeft', 4, 'settings'], ['Home', 0, 'parameters']]) {
+    let focused = -1, prevented = false;
+    const active = tabs().filter(button => button.props.tabIndex === 0);
+    assert.equal(active.length, 1);
+    active[0].props.onKeyDown({ key, preventDefault() { prevented = true; }, currentTarget: { parentElement: { children: tabs().map((_button, i) => ({ focus() { focused = i; } })) } } });
+    await flush();
+    assert.equal(prevented, true); assert.equal(focused, index);
+    assert.equal(unique(view(), 'id', 'ninfer-tab-' + page).props['aria-selected'], true);
+    assert.equal(unique(view(), 'id', 'ninfer-pane-' + page).props['aria-labelledby'], 'ninfer-tab-' + page);
+    assert.deepEqual(tabs().filter(button => button.props.tabIndex === 0).map(button => button.props.id), ['ninfer-tab-' + page]);
+  }
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
   controller.dispose();
 });
 
 test('deployment cards render real versions, node capacities, separate measured link speeds and backend-only capabilities', async () => {
   const { controller, api, exports, React, render } = setup(); attachDeployments(api);
-  await controller.refreshDeployments(); const tree = render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
-  assert.match(strings(tree), /abcdef0123456789/); assert.match(strings(tree), /backend-selected/); assert.match(strings(tree), /65,536 tokens/);
-  assert.match(strings(tree), /121.69 GiB/); assert.match(strings(tree), /100 GiB/); assert.match(strings(tree), /3,400 GiB/);
-  assert.match(strings(tree), /99.3 Gb\/s/); assert.match(strings(tree), /99.33 Gb\/s/); assert.match(strings(tree), /200 Gb\/s/);
-  assert.doesNotMatch(strings(tree), /400 Gb\/s|243.38 GiB|已部署/); assert.match(strings(tree), /0 \/ 3 运行中/);
+  await controller.refreshDeployments();
+  const view = () => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
+  const tree = view();
+  assert.match(strings(tree), /0 \/ 3 运行中/);
   assert.match(strings(tree), /仅 IPv6 · 禁止回退/); assert.match(strings(tree), /已下载 · 待验收/); assert.match(strings(tree), /部署受阻/);
-  assert.match(strings(tree), /双机适配尚未验收/); assert.match(strings(tree), /Engram 分层为实验方案/);
-  assert.equal(element(tree, (node) => node.type === 'a' && strings(node).includes('GLM')).props.href, 'https://huggingface.co/example/GLM-5.3-Flash');
+  assert.match(strings(tree), /双机适配尚未验收/);
   const cards = element(tree, (node) => node.props.className === 'ninfer-deploy-models');
-  const topology = element(tree, (node) => node.props['data-deployment-topology']);
   const plan = element(tree, (node) => node.props['data-deployment-plan']);
-  for (const detail of [topology, plan]) {
-    assert.equal(detail.type, 'details'); assert.ok(!detail.props.open);
-    assert.ok(flatten(tree).indexOf(cards) < flatten(tree).indexOf(detail));
-  }
+  assert.equal(plan.type, 'details'); assert.ok(!plan.props.open);
+  assert.ok(flatten(tree).indexOf(cards) < flatten(tree).indexOf(plan));
+  assert.equal(elements(tree, node => node.props['data-deployment-topology'] || node.props['data-deployment-details']).length, 0);
   const glm = element(cards, (node) => node.props['data-deployment-id'] === 'glm/5.3');
-  const details = element(glm, (node) => node.props['data-deployment-details']);
-  assert.equal(details.type, 'details'); assert.ok(!details.props.open);
-  assert.match(strings(details), /abcdef0123456789/);
   const actions = element(glm, (node) => node.props.className === 'ninfer-deploy-actions');
   assert.deepEqual(elements(actions, (node) => node.props['data-deployment-action']).map((node) => node.props['data-deployment-action']), ['pause']);
   assert.equal(element(actions, (node) => node.props['data-deployment-action'] === 'pause').props.disabled, false);
+  unique(tree, 'data-multi-section', 'topology').props.onClick();
+  const topology = element(view(), node => node.props['data-deployment-topology']);
+  assert.equal(topology.type, 'details'); assert.equal(topology.props.open, true);
+  assert.equal(elements(view(), node => node.props['data-deployment-id']).length, 0);
+  assert.match(strings(topology), /121.69 GiB/); assert.match(strings(topology), /100 GiB/); assert.match(strings(topology), /3,400 GiB/);
+  assert.match(strings(topology), /99.3 Gb\/s/); assert.match(strings(topology), /99.33 Gb\/s/); assert.match(strings(topology), /200 Gb\/s/);
+  unique(view(), 'data-multi-section', 'plans').props.onClick();
+  const deep = deploymentRecords(view, 'deepseek-exp');
+  assert.match(strings(deep), /Engram 分层为实验方案/);
+  element(deep, node => node.props['data-deployment-back']).props.onClick();
+  const records = deploymentRecords(view, 'glm/5.3');
+  const details = element(records, node => node.props['data-deployment-details']);
+  assert.equal(details.type, 'section');
+  assert.equal(details.props['aria-label'], '诊断与验收');
+  assert.match(strings(details), /abcdef0123456789/); assert.match(strings(records), /backend-selected/); assert.match(strings(records), /65,536 tokens/);
+  assert.equal(element(records, node => node.type === 'a' && strings(node).includes('GLM')).props.href, 'https://huggingface.co/example/GLM-5.3-Flash');
   assert.equal(element(details, (node) => node.props['data-deployment-action'] === 'start').props.disabled, true);
-  element(glm, (node) => node.props['data-deployment-action'] === 'pause').props.onClick(); await flush();
+  for (const page of [tree, topology, deep, records]) {
+    assert.doesNotMatch(strings(page), /400 Gb\/s|243.38 GiB|已部署/);
+    assert.equal(elements(page, node => 'dangerouslySetInnerHTML' in node.props).length, 0);
+  }
+  element(records, node => node.props['data-deployment-back']).props.onClick();
+  assert.equal(api.calls.some(call => call.method === 'POST'), false);
+  unique(view(), 'data-deployment-action', 'pause').props.onClick(); await flush();
   assert.deepEqual(api.calls.find((call) => call.method === 'POST').body, { action: 'pause', id: 'glm/5.3' });
-  assert.equal(elements(tree, (node) => 'dangerouslySetInnerHTML' in node.props).length, 0);
   controller.dispose();
 });
 
@@ -1220,6 +1998,7 @@ test('download completion, readiness, checksum and runtime acceptance remain ind
   Object.assign(data.models[0], { status: 'ready', bytesDone: data.models[0].bytesTotal, sha256Verified: true, actions: ['test'] });
   await controller.refreshDeployments(); const view = () => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() })); let tree = view();
   const card = () => element(tree, (node) => node.props['data-deployment-id'] === 'glm/5.3');
+  tree = deploymentRecords(view, 'glm/5.3');
   assert.match(strings(card()), /可启动 · 待验收/); assert.match(strings(card()), /SHA-256 已校验/); assert.match(strings(card()), /未提供独立的实时端点探测/);
   assert.equal(element(card(), (node) => node.type === 'progress').props.value, 100); assert.match(strings(tree), /0 \/ 3 运行中/);
   api.handlers.set('/deployments', (body) => body ? reply({ ok: true, result: { text: '<script>literal response</script>', metrics: { tokensPerSecond: 7 } } }) : reply(data));
@@ -1251,26 +2030,35 @@ test('backend catalogs include Basalt and empty categories do not show another b
   const { controller, exports, render, React, api } = setup(localinferFixture()); await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller })); let tree = view();
   const tabs = elements(tree, (node) => node.props['data-model-category']);
-  assert.deepEqual(tabs.map((node) => node.props['data-model-category']), ['radiance', 'avalon', 'ninfer', 'llamacpp', 'basalt', 'sglang', 'vllm', 'library']);
+  assert.deepEqual(tabs.map((node) => node.props['data-model-category']), ['all', 'radiance', 'avalon', 'ninfer', 'llamacpp', 'basalt', 'sglang', 'vllm']);
+  assert.equal(unique(tree, 'data-library-open', 'files').props['data-model-category'], undefined);
+  assert.equal(elements(tree, n => n.props['data-model-filter'] === 'backend').length, 0);
   assert.match(strings(tabs.find((node) => node.props['data-model-category'] === 'ninfer')), /2/);
   controller.edit('qwen', { port: '9555' });
   element(tree, (node) => node.props['data-model-category'] === 'radiance').props.onClick(); tree = view();
-  assert.equal(controller.getSnapshot().selectedId, null);
+  assert.equal(controller.getSnapshot().selectedId, 'qwen');
   assert.equal(elements(tree, (node) => node.props.className === 'ninfer-deployment').length, 0);
-  await controller.refresh(); assert.equal(controller.getSnapshot().selectedId, null, 'polling must keep an empty category selected');
+  assert.equal(elements(tree, node => node.props['data-model-id']).length, 0);
+  await controller.refresh(); tree = view();
+  assert.equal(unique(tree, 'data-model-category', 'radiance').props['aria-selected'], true, 'polling must keep an empty category selected');
+  assert.match(strings(unique(tree, 'id', 'li-catalog-pane-radiance')), /此后端尚无模型/);
+  assert.equal(elements(tree, node => node.props['data-model-id']).length, 0);
   element(tree, (node) => node.props['data-model-category'] === 'sglang').props.onClick(); tree = view();
-  assert.equal(controller.getSnapshot().selectedId, 'sglang-profile');
+  assert.equal(controller.getSnapshot().selectedId, 'qwen');
   assert.equal(elements(tree, (node) => node.props['data-model-backend'] === 'sglang').length, 1);
+  tree = openCard(view, 'sglang-profile');
+  assert.equal(controller.getSnapshot().selectedId, 'sglang-profile');
   assert.ok(element(tree, (node) => node.props.id === 'ninfer-option-tp-size'));
   assert.equal(elements(tree, (node) => node.props['aria-label'] === '启动时启用投机解码').length, 0);
   assert.equal(elements(tree, (node) => node.type === 'button' && strings(node).includes('准备推理产物')).length, 0);
+  tree = backToLibrary(view);
   element(tree, (node) => node.props['data-model-category'] === 'ninfer').props.onClick();
   assert.equal(controller.getSnapshot().drafts.qwen.value.port, '9555');
   assert.equal(api.calls.some((call) => call.method === 'POST'), false); controller.dispose();
 });
 
 test('runtime forms use official Python modules and filter bindings by backend', async () => {
-  const { controller, exports, React, render } = setup(localinferFixture()); await controller.refresh(); controller.select('sglang-profile');
+  const { controller, exports, React, render } = setup(localinferFixture()); await controller.refresh(); controller.openModel('sglang-profile');
   const view = () => render(React.createElement(exports.Studio, { controller })); let tree = view();
   const selector = element(tree, (node) => node.props.id === 'ninfer-model-runtime');
   assert.match(strings(selector), /SGLang Python/); assert.doesNotMatch(strings(selector), /Native llama|vLLM Python/);
@@ -1278,6 +2066,7 @@ test('runtime forms use official Python modules and filter bindings by backend',
   assert.equal(exports.engineReady(controller.getSnapshot().data, controller.getSnapshot().data.models.find((row) => row.id === 'sglang-profile'), controller.getSnapshot().drafts['sglang-profile'].value), false);
   const input = exports.runtimeInput(exports.makeRuntimeDraft({ backendId: 'sglang', path: '/fixture/venv/bin/python', module: 'untrusted.module' }));
   assert.equal(input.backendId, 'sglang'); assert.equal(input.module, 'sglang.launch_server');
+  tree = enginePage(view, 'runtimes');
   element(tree, (node) => node.type === 'button' && strings(node) === '导入运行时').props.onClick(); tree = view();
   element(tree, (node) => node.props.id === 'localinfer-runtime-backend').props.onChange({ target: { value: 'vllm' } }); tree = view();
   const module = element(tree, (node) => node.props.id === 'localinfer-runtime-module');
@@ -1339,7 +2128,7 @@ test('endpoint discovery ignores stale responses and import requires current ver
 test('external service controls say connect and disconnect without artifact preparation or managed-runtime claims', async () => {
   const data = localinferFixture(); data.models = [{ id: 'external', name: 'External vLLM', engineType: 'vllm', connectMode: 'endpoint', baseUrl: 'http://[::1]:8000', remoteModelId: 'served', available: false, status: 'stopped', processOwned: false, env: {}, options: {}, extraArgs: [] }];
   const { controller, exports, render, React, api } = setup(data); await controller.refresh();
-  const view = () => render(React.createElement(exports.Studio, { controller })); let tree = view();
+  const view = () => render(React.createElement(exports.Studio, { controller })); let tree = openCard(view, 'external');
   const deployment = element(tree, (node) => node.props.className === 'ninfer-deployment');
   assert.equal(element(deployment, (node) => node.type === 'button' && strings(node) === '连接 / 验证').props.disabled, false);
   assert.equal(elements(deployment, (node) => node.type === 'button' && strings(node).includes('准备推理产物')).length, 0);
@@ -1384,7 +2173,20 @@ test('observed resources use one shared physical pool independently of plans, RS
   await controller.estimate('llamacpp-profile'); assert.equal(strings(budget()), '29 GiB');
   controller.select('sglang-profile'); assert.equal(strings(budget()), '用量待估算');
   assert.match(strings(tree), /12 GiB/); assert.match(strings(tree), /20 GiB/); assert.doesNotMatch(strings(tree), /284 GiB|96 GiB/);
-  assert.match(strings(tree), /可能重叠/); assert.equal(elements(tree, (node) => node.type === 'tbody').length, 1); controller.dispose();
+  assert.match(strings(tree), /可能重叠/); assert.equal(elements(tree, (node) => node.type === 'tbody').length, 1);
+
+  const studio = () => render(React.createElement(exports.Studio, { controller }));
+  const observed = unique(studio(), 'data-physical-pool', 'shared');
+  assert.match(unique(observed, 'data-resource-ring', 'observed').props['aria-label'], /已用 64 GiB · 可用 64 GiB · 总量 128 GiB/);
+  assert.doesNotMatch(strings(observed), /12 GiB|20 GiB|220 GiB|284 GiB|96 GiB/);
+  unique(studio(), 'data-open-hardware', true).props.onClick();
+  const attribution = () => unique(unique(studio(), 'id', 'ninfer-pane-hardware'), 'data-process-attribution', 'local');
+  assert.equal(elements(attribution(), node => node.type === 'tbody').length, 0);
+  attribution().props.onToggle({ currentTarget: { open: true } });
+  assert.match(strings(attribution()), /Qwen3 30B.*12 GiB.*20 GiB.*fixture-process.*可能重叠/);
+  assert.equal(elements(studio(), node => node.props['data-resource-ring'] === 'observed').length, 1);
+  assert.equal(elements(studio(), node => node.props['data-budget-source']).length, 0);
+  controller.dispose();
 });
 
 test('discrete hardware gets independent memory rings and missing measurements stay unknown', async () => {
@@ -1407,10 +2209,14 @@ test('discrete hardware gets independent memory rings and missing measurements s
   controller.dispose();
 });
 
-test('source form reviews exact commands and prevents starting changed or blocked plans', async () => {
+test('source form links to hardware, reviews exact commands and prevents starting changed or blocked plans', async () => {
   const { controller, api, exports, React, render } = setup(localinferFixture()), source = attachSourceBuilds(api); await controller.refresh(); await controller.refreshSources();
-  const view = () => render(React.createElement(exports.SourceBuilds, { state: controller.getSnapshot(), controller })); let tree = view();
-  assert.match(strings(tree), /Fixture CPU/); assert.match(strings(tree), /运行未验证/); assert.equal(elements(tree, (node) => node.props['data-source-start']).length, 0);
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  let tree = enginePage(view, 'build');
+  element(tree, node => node.props['data-engine-hardware']).props.onClick();
+  assert.match(strings(unique(view(), 'id', 'ninfer-pane-hardware')), /Fixture CPU/);
+  tree = enginePage(view, 'build');
+  assert.match(strings(tree), /运行未验证/); assert.equal(elements(tree, (node) => node.props['data-source-start']).length, 0);
   element(tree, (node) => node.props.id === 'ninfer-path-buildSource').props.onChange({ target: { value: '/fixture/ninfer' } }); tree = view();
   await element(tree, (node) => node.type === 'form').props.onSubmit({ preventDefault() {} }); tree = view();
   assert.match(strings(tree), /\/fixture\/cmake --build \/fixture\/isolated\/build --parallel 1/);
@@ -1470,10 +2276,11 @@ test('source state ignores stale polls and the source tab preserves drafts while
   api.handlers.set('/source-builds', () => reply({ jobs: [{ id: 'new', backendId: 'ninfer', status: 'queued' }] })); await controller.refreshSources(true); resolveOld(reply({ jobs: [{ id: 'old' }] })); await old;
   assert.equal(controller.getSnapshot().sourceJobs[0].id, 'new');
   const view = () => render(React.createElement(exports.Studio, { controller })); let tree = view();
-  element(tree, (node) => node.props.id === 'ninfer-tab-sources').props.onClick(); await flush(); tree = view();
+  enginePage(view, 'build'); await flush(); tree = view();
   element(tree, (node) => node.props.id === 'ninfer-path-buildSource').props.onChange({ target: { value: '/fixture/preserved' } }); tree = view();
-  element(tree, (node) => node.props.id === 'ninfer-tab-parameters').props.onClick(); tree = view();
-  element(tree, (node) => node.props.id === 'ninfer-tab-sources').props.onClick(); tree = view();
+  tab(view, 'ninfer-tab-parameters');
+  assert.ok(unique(openCard(view, 'qwen'), 'id', 'ninfer-option-threads'));
+  tree = enginePage(view, 'build');
   assert.equal(element(tree, (node) => node.props.id === 'ninfer-path-buildSource').props.value, '/fixture/preserved'); controller.dispose();
 });
 
@@ -1490,7 +2297,8 @@ test('effective deployment targets follow returned ids without synthesizing old 
 
 test('installed engine, historical benchmark and live endpoint state stay independent', async () => {
   const { controller, api, exports, React, render } = setup(), { data } = attachDeployments(api, effectiveDeploymentsFixture()); await controller.refreshDeployments();
-  const view = () => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() })); let tree = view();
+  const view = () => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
+  let tree = deploymentRecords(view, 'deepseek-exp');
   const deep = () => element(tree, node => node.props['data-deployment-id'] === 'deepseek-exp');
   assert.match(strings(deep()), /EXL3 EAQ 2.9 bpw/); assert.match(strings(deep()), /32,768 tokens/); assert.match(strings(deep()), /18326/);
   assert.match(strings(deep()), /引擎已安装/); assert.match(strings(deep()), /生产绑定待完成/); assert.match(strings(deep()), /历史基准已通过/); assert.match(strings(deep()), /2 物理 ranks/); assert.doesNotMatch(strings(deep()), /\[object Object\]/);
@@ -1507,7 +2315,7 @@ test('installed engine, historical benchmark and live endpoint state stay indepe
 test('current GLM runtime does not inherit whole-model acceptance from its rollback image', async () => {
   const initial = effectiveDeploymentsFixture(); initial.models = [initial.models[0]]; Object.assign(initial.models[0], { status: 'ready', actions: ['start'], history: [{ kind: 'legacy-runtime', engine: 'TensorFold native0.6 rollback', source: '/fixture/legacy-runtime.json', acceptance: { status: 'passed', checkedAt: '2026-10-30T00:00:00Z' } }] });
   const { controller, api, exports, React, render } = setup(); attachDeployments(api, initial); await controller.refreshDeployments();
-  const tree = render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
+  const tree = deploymentRecords(() => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() })), 'glm/5.3');
   const runtime = element(tree, node => node.props['data-runtime-evidence']); assert.match(strings(runtime), /1.1.9/); assert.match(strings(runtime), /整模型验收尚未通过或未报告/); assert.doesNotMatch(strings(runtime), /验收通过|native0\.6/);
   const history = element(tree, node => node.props['data-deployment-history']); assert.match(strings(history), /历史验收通过/); assert.match(strings(history), /native0.6 rollback/); assert.match(strings(history), /2026\/10\/30/);
   assert.equal(element(tree, node => node.props['data-deployment-action'] === 'start').props.disabled, false, 'selected and bound current runtime may be explicitly started for acceptance'); controller.dispose();
@@ -1516,7 +2324,8 @@ test('current GLM runtime does not inherit whole-model acceptance from its rollb
 test('production binding can become ready without relabeling historical benchmark as live', async () => {
   const { controller, api, exports, React, render } = setup(), { data } = attachDeployments(api, effectiveDeploymentsFixture()); await controller.refreshDeployments();
   Object.assign(data.models[2], { authority: { kind: 'production-bound', source: '/fixture/binding.json' }, runtime: { installed: true, selected: true, bindingStatus: 'bound', version: '1.0.2', wholeModelInferencePassed: false }, actionBlockers: [], actions: ['start'], live: { status: 'offline', checkedAt: '2026-11-16T05:00:00Z', endpointHealthy: false } }); await controller.refreshDeployments();
-  const tree = render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() })), deep = element(tree, node => node.props['data-deployment-id'] === 'deepseek-exp');
+  const tree = deploymentRecords(() => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() })), 'deepseek-exp');
+  const deep = unique(tree, 'data-deployment-id', 'deepseek-exp');
   assert.equal(element(deep, node => node.props['data-deployment-action'] === 'start').props.disabled, false);
   assert.match(strings(deep), /生产绑定已就绪/); assert.match(strings(deep), /当前端点未在线/); assert.match(strings(deep), /历史基准已通过/); assert.match(strings(tree), /0 \/ 3 运行中/); controller.dispose();
 });
@@ -1526,7 +2335,8 @@ test('qualified Mia serving inputs stay separate from an inaccessible raw downlo
   Object.assign(model, { authority: { kind: 'production-bound', source: '/fixture/production-binding.json' }, runtime: { installed: true, selected: true, bindingStatus: 'bound', wholeModelInferencePassed: false }, actions: ['start'], actionBlockers: [], servingArtifacts: { localPresent: true, complete: true, missingCount: 0, checkedAt: '2026-11-16T05:00:00Z', rawSourceRequiredForServing: false, remoteVerification: 'required-at-start', source: '/fixture/prepared.json', verificationScope: 'accepted-record-digests-current-rank-index-kit-metadata-vision-engram' }, rawSourceArtifacts: { localPresent: false, complete: false, missingCount: 64, checkedAt: '2026-11-16T05:00:00Z', verifiedAt: '2026-11-10T00:00:00Z', verificationSource: '/fixture/raw-receipt.json' } });
   model.artifacts = model.servingArtifacts;
   const { controller, api, exports, React, render } = setup(); attachDeployments(api, initial); await controller.refreshDeployments();
-  const tree = render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() })); const card = element(tree, node => node.props['data-deployment-id'] === 'deepseek-exp');
+  const tree = deploymentRecords(() => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() })), 'deepseek-exp');
+  const card = unique(tree, 'data-deployment-id', 'deepseek-exp');
   assert.match(strings(card), /当前服务输入完整/); const raw = element(card, node => node.props['data-raw-source-artifacts']); assert.match(strings(raw), /原始下载目录当前不可访问/); assert.match(strings(raw), /不可访问不表示文件已删除/); assert.match(strings(raw), /原始下载记录/); assert.match(strings(raw), /raw-receipt.json/);
   assert.equal(element(card, node => node.props['data-deployment-action'] === 'start').props.disabled, false);
   assert.match(strings(tree), /0 \/ 1 运行中/); assert.equal(api.calls.some(call => call.method === 'POST'), false); controller.dispose();
@@ -1535,9 +2345,12 @@ test('qualified Mia serving inputs stay separate from an inaccessible raw downlo
 test('historical link measurements and small-file network exceptions carry their true scope', async () => {
   const initial = effectiveDeploymentsFixture(); initial.policy.smallFileIPv4Exception = { maxExclusiveOriginalFileBytes: 1000000000, normalTLSRequired: true };
   const { controller, api, exports, React, render } = setup(); attachDeployments(api, initial); await controller.refreshDeployments();
-  const tree = render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
+  const view = () => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
+  assert.match(strings(view()), /权重 IPv6 · 小文件依授权/); assert.doesNotMatch(strings(view()), /仅 IPv6 · 禁止回退/);
+  unique(view(), 'data-multi-section', 'topology').props.onClick();
+  const tree = view();
   assert.match(strings(tree), /历史测量/); assert.match(strings(tree), /2026\/10\/29/); assert.match(strings(tree), /99.3 Gb\/s/); assert.match(strings(tree), /\/fixture\/old-link-test.json/);
-  assert.match(strings(tree), /权重 IPv6 · 小文件依授权/); assert.doesNotMatch(strings(tree), /仅 IPv6 · 禁止回退/); controller.dispose();
+  controller.dispose();
 });
 
 test('TensorFold endpoint profiles have their own category and never inherit Ninfer controls', async () => {
@@ -1548,10 +2361,11 @@ test('TensorFold endpoint profiles have their own category and never inherit Nin
   assert.equal(elements(tree, node => node.props['data-model-backend'] === 'ninfer').length, 2);
   element(tree, node => node.props['data-model-category'] === 'tensorfold').props.onClick(); tree = view();
   const card = element(tree, node => node.props['data-model-backend'] === 'tensorfold'); assert.match(strings(card), /TensorFold/); assert.doesNotMatch(strings(card), /启动时 ·|Ninfer/);
+  tree = openCard(view, 'tf-glm');
   assert.equal(elements(tree, node => node.props['aria-label'] === '启动时启用投机解码').length, 0);
   const draft = exports.makeModelImportDraft(data, 'tensorfold'); assert.equal(draft.connectMode, 'endpoint'); draft.name = 'TF endpoint'; draft.connectMode = 'local'; draft.modelPath = '/fixture/model';
   assert.throws(() => exports.modelImportInput(draft, data), /仅支持连接已有服务/);
-  element(tree, node => node.props.id === 'ninfer-tab-sources').props.onClick(); await flush(); tree = view();
+  enginePage(view, 'build'); await flush(); tree = view();
   const buildBackends = elements(element(tree, node => node.props.id === 'localinfer-build-backend'), node => node.type === 'option').map(option => option.props.value);
   assert.ok(buildBackends.includes('basalt'));
   assert.ok(!buildBackends.includes('tensorfold'));
@@ -1564,7 +2378,8 @@ test('orphaned deployment resources allow only explicit backend cleanup and neve
   const tree = render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
   const card = element(tree, node => node.props['data-deployment-id'] === 'deepseek-exp');
   assert.equal(card.props['data-deployment-status'], 'orphaned'); assert.match(strings(card), /遗留资源 · 需要清理/); assert.match(strings(card), /需先停止并清理/); assert.match(strings(tree), /0 \/ 1 运行中/);
-  const operations = elements(card, node => node.props['data-deployment-action']); assert.deepEqual(operations.map(node => node.props['data-deployment-action']), ['stop']); assert.equal(operations[0].props.disabled, false); assert.equal(strings(operations[0]), '停止并清理');
+  const operations = elements(card, node => node.props['data-deployment-action']); assert.deepEqual(operations.map(node => node.props['data-deployment-action']), ['stop']); assert.equal(operations[0].props.disabled, false);
+  assert.equal(strings(operations[0]), ''); assert.match(operations[0].props['aria-label'], /^停止并清理 /);
   assert.equal(await controller.deploymentAction('start', 'deepseek-exp'), false); assert.equal(await controller.deploymentAction('test', 'deepseek-exp'), false); assert.equal(api.calls.some(call => call.method === 'POST'), false); controller.dispose();
 });
 
@@ -1579,7 +2394,9 @@ test('archived profiles show evidence and remove one explicitly confirmed config
     api.data.archivedModels = api.data.archivedModels.filter(model => model.id !== body.id);
     return reply({ ok: true, id: body.id, deleted: true });
   });
-  const history = () => element(render(React.createElement(exports.Studio, { controller })), node => node.props['data-archived-models']);
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  unique(view(), 'data-library-open', 'archived').props.onClick();
+  const history = () => element(view(), node => node.props['data-archived-models']);
   const button = label => element(history(), node => node.type === 'button' && (node.props['aria-label'] === label || strings(node) === label));
   const posts = () => api.calls.filter(call => call.method === 'POST');
   assert.equal(controller.getSnapshot().data.models.some(row => row.archived), false);
@@ -1608,7 +2425,9 @@ test('batch archive deletion reviews only selected versions and submits them onc
   data.archivedModels = ['A', 'B', 'C'].map((name) => ({ id: `archive-${name}`, name: `归档 ${name}`, engineType: 'llamacpp', archivedAt }));
   const { controller, api, exports, React, render } = setup(data);
   await controller.refresh();
-  const history = () => element(render(React.createElement(exports.Studio, { controller })), node => node.props['data-archived-models']);
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  unique(view(), 'data-library-open', 'archived').props.onClick();
+  const history = () => element(view(), node => node.props['data-archived-models']);
   const button = label => element(history(), node => node.type === 'button' && strings(node) === label);
   const checkbox = name => element(history(), node => node.props['aria-label'] === '选择归档配置 归档 ' + name);
   const posts = () => api.calls.filter(call => call.method === 'POST');
@@ -1668,18 +2487,27 @@ test('compact cards keep the model name and summary, with planning in the detail
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const card = element(view(), (node) => node.props['data-model-backend'] === 'ninfer' && strings(node).includes('Qwen3 30B'));
-  assert.equal(strings(card), 'Qwen3 30B 未加载 qwen-fixture');
+  assert.equal(strings(unique(card, 'className', 'ninfer-model-select')), 'Qwen3 30B');
+  assert.match(strings(card), /未加载/);
+  assert.equal(strings(unique(card, 'className', 'localinfer-model-brief')), 'Ninfer');
+  assert.equal(elements(card, node => node.props['data-preset-switch'] === 'qwen').length, 0);
   assert.equal(element(card, (node) => node.props.className === 'ninfer-model-select').props['aria-label'], 'Qwen3 30B');
   const actions = element(card, (node) => node.props.className === 'localinfer-card-actions');
   const buttons = elements(actions, (node) => node.type === 'button');
-  assert.deepEqual(buttons.map((button) => button.props.title), ['管理', '置顶']);
-  assert.equal(buttons[1].props['aria-pressed'], false);
-  for (const button of buttons) {
+  assert.equal(buttons.length, 3);
+  assert.deepEqual(elements(card,n=>n.props['data-model-open']).map(n=>n.props['data-model-open']), ['parameters','logs']);
+  assert.ok(unique(actions, 'data-model-quick-action', 'start'));
+  assert.equal(unique(card, 'title', '置顶').props['aria-pressed'], false);
+  for (const button of [unique(actions, 'data-card-more', 'qwen'), unique(card, 'title', '置顶')]) {
     assert.equal(element(button, (node) => node.type === 'svg').props['aria-hidden'], true);
   }
   assert.equal(elements(card, (node) => node.type === 'input').length, 0);
-  assert.match(strings(element(view(), (node) => node.props.className === 'ninfer-deployment')), /纳入计划/);
-  await element(card, (node) => node.props['aria-label'] === '管理 Qwen3 30B 的模型权重文件').props.onClick();
+  assert.doesNotMatch(strings(card), /纳入计划/);
+  assert.match(strings(unique(openCard(view, 'qwen'), 'className', 'ninfer-deployment')), /纳入计划/);
+  backToLibrary(view);
+  unique(view(),'data-card-more','qwen').props.onClick();
+  assert.match(strings(unique(view(),'data-model-id','qwen')), /qwen-fixture/);
+  await unique(view(), 'aria-label', '管理 Qwen3 30B 的模型权重文件').props.onClick();
   const dialog = () => element(view(), (node) => node.type === 'dialog');
   assert.match(strings(dialog()), /\/models\/qwen\/main\.gguf 2 GiB|\/models\/qwen\/main\.gguf 权重 · 2 GiB/);
   assert.match(strings(dialog()), /仍被另一模型使用/);
@@ -1698,6 +2526,7 @@ test('compact cards keep the model name and summary, with planning in the detail
   assert.match(strings(dialog()), /删除完成.*main\.gguf/);
   assert.equal(controller.getSnapshot().data.models[0].available, false);
   controller.closeAssets();
+  enginePage(view, 'runtimes');
   await element(view(), (node) => node.props['aria-label'] === '管理 自定义 A 的运行时包').props.onClick();
   assert.match(strings(dialog()), /运行时包管理.*\/runtime-a/);
   assert.deepEqual(api.calls.filter((call) => call.path === '/assets').at(-1).body, { kind: 'runtime', id: 'run-a', action: 'inspect' });
@@ -1734,6 +2563,7 @@ test('shared model files can be selected for review while busy files stay blocke
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
+  unique(view(),'data-card-more','qwen').props.onClick();
   await element(view(), (node) => node.props['aria-label'] === '管理 Qwen3 30B 的模型权重文件').props.onClick();
   const dialog = () => element(view(), (node) => node.type === 'dialog');
   const button = (label) => element(dialog(), (node) => node.type === 'button' && strings(node) === label);
@@ -1884,7 +2714,7 @@ test('permanent config deletion requires a matching review and shows configurati
   controller.dispose();
 });
 
-test('the collapsed launch editor round-trips canonical argv, visual parameters, and a named preset', async () => {
+test('the script tab round-trips canonical argv, visual parameters, and a named preset across detail sections', async () => {
   const data = localinferFixture(), id = 'llamacpp-profile';
   const model = data.models.find((model) => model.id === id), example = '/models/engram bundled.gguf', custom = '/models/engram custom.gguf';
   const command = (context, path, extras = []) => `/isolated/llama-server -m /models/llamacpp --ctx-size ${context}${path ? ` --ple '${path}'` : ''}${extras.length ? ' ' + extras.join(' ') : ''}`;
@@ -1910,19 +2740,22 @@ test('the collapsed launch editor round-trips canonical argv, visual parameters,
     if (action === 'delete-preset') { stored.launchPresets = []; return reply({ script: original, presets: [] }); }
     throw new Error('unexpected launch action');
   });
-  await controller.refresh(); controller.select(id);
+  await controller.refresh(); controller.openModel(id);
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const launch = () => element(view(), (node) => node.props.className === 'localinfer-launch');
   const field = (id) => element(view(), (node) => node.props.id === id);
   const button = (label) => element(launch(), (node) => node.type === 'button' && strings(node) === label);
   const workspace = element(view(), (node) => node.props.className === 'localinfer-model-workspace');
-  assert.deepEqual(workspace.props.children.map((node) => node.props.className), ['ninfer-deployment', 'localinfer-resources', 'localinfer-launch']);
+  assert.deepEqual(workspace.props.children.map((node) => node.props.className), ['ninfer-deployment', 'localinfer-resources']);
   const [, resources] = workspace.props.children;
-  assert.equal(element(resources, (node) => node.props.className === 'localinfer-budget-details').type, 'details');
-  assert.equal(strings(element(launch(), (node) => node.props.className === 'localinfer-launch-preview')), original);
-  assert.equal(launch().props.open, false);
-  assert.equal(elements(launch(), (node) => node.type === 'textarea').length, 0);
-  await launch().props.onToggle({ currentTarget: { open: true } });
+  assert.ok(unique(resources, 'className', 'ninfer-resource-plan'));
+  assert.equal(elements(workspace, node => node.props['data-resource-ring'] === 'observed').length, 0);
+  const parameters = () => tab(view, 'li-detail-parameters');
+  const script = () => tab(view, 'li-detail-script');
+  assert.equal(elements(view(), node => node.props.className === 'localinfer-launch' || node.props.id === 'localinfer-launch-argv').length, 0);
+  assert.equal(unique(script(), 'className', 'localinfer-launch').type, 'section');
+  assert.equal(elements(view(), node => node.props.id === 'ninfer-option-ctx-size').length, 0);
+  assert.equal(unique(launch(), 'id', 'localinfer-launch-argv').type, 'textarea');
   assert.equal(field('localinfer-launch-argv').props.value, original);
   const engram = element(view(), (node) => node.props['aria-label'] === 'Engram 权重');
   const choices = element(engram, (node) => node.type === 'select');
@@ -1940,15 +2773,25 @@ test('the collapsed launch editor round-trips canonical argv, visual parameters,
   assert.equal(await button('解析并同步参数').props.onClick(), false);
   assert.match(strings(launch()), /启动脚本参数无效/);
   assert.equal(field('localinfer-launch-argv').props.value, 'invalid draft');
+  parameters();
   assert.equal(field('ninfer-option-ctx-size').props.value, '8192');
+  script();
+  assert.equal(field('localinfer-launch-argv').props.value, 'invalid draft');
   field('localinfer-launch-argv').props.onChange({ target: { value: typed } });
   assert.equal(await button('解析并同步参数').props.onClick(), true);
+  parameters();
   assert.equal(field('ninfer-option-ctx-size').props.value, '16384');
   assert.equal(field('ninfer-path-engramPath').props.value, custom);
   assert.equal(Reflect.has(controller.getSnapshot().drafts[id].value.options, 'temporary'), false);
+  const previews = () => api.calls.filter(call => call.path === '/launch' && call.body.action === 'preview');
+  const beforeEdit = previews().length;
   field('ninfer-option-ctx-size').props.onChange({ target: { value: '32768' } });
-  await flushPreview();
+  assert.equal(previews().length, beforeEdit);
+  assert.equal([...api.timers.values()].some(timer => timer.delay === 250), false, 'no hidden script preview while editing parameters');
   const updated = command(32768, custom, ['--experimental', '1']);
+  script(); await flush();
+  assert.equal(previews().length, beforeEdit + 1);
+  assert.equal(previews().at(-1).body.patch.options['ctx-size'], 32768);
   assert.equal(field('localinfer-launch-argv').props.value, updated);
   field('localinfer-preset-name').props.onChange({ target: { value: '长上下文' } });
   await button('保存预设').props.onClick();
@@ -1956,9 +2799,14 @@ test('the collapsed launch editor round-trips canonical argv, visual parameters,
   assert.deepEqual(saved.patch.extraArgs, ['--experimental', '1']);
   assert.equal(field('localinfer-preset-select').props.value, '长上下文');
   controller.discard(id);
+  parameters();
   assert.equal(field('ninfer-option-ctx-size').props.value, '8192');
+  script();
+  field('localinfer-preset-select').props.onChange({ target: { value: '长上下文' } });
+  assert.equal(button('恢复预设').props.disabled, false);
   assert.equal(await button('恢复预设').props.onClick(), true);
   assert.equal(field('localinfer-launch-argv').props.value, updated);
+  parameters();
   assert.equal(field('ninfer-option-ctx-size').props.value, '32768');
   assert.equal(field('ninfer-path-engramPath').props.value, custom);
   assert.equal(await controller.startModel(id), true);
@@ -1967,7 +2815,19 @@ test('the collapsed launch editor round-trips canonical argv, visual parameters,
   assert.equal(start.body.patch.engramPath, custom);
   assert.equal(start.body.patch.options['ctx-size'], 32768);
   assert.equal(api.calls.some((call) => call.path === '/configure'), false);
-  assert.equal(await button('删除预设').props.onClick(), true);
+  script();
+  field('localinfer-preset-select').props.onChange({ target: { value: '长上下文' } });
+  assert.equal(button('删除预设').props.disabled, false);
+  await button('删除预设').props.onClick();
+  assert.equal(api.calls.filter(r => r.body?.action === 'delete-preset').length, 0);
+  api.data.models.find(row=>row.id===id).launchPresets[0].updatedAt = '2026-12-08T11:01:00Z';
+  await controller.refresh(true);
+  assert.match(strings(launch()), /预设已变化，请重新选择/);
+  assert.equal(elements(launch(), node => node.type==='button' && strings(node)==='确认删除').length,0);
+  field('localinfer-preset-select').props.onChange({target:{value:'长上下文'}});
+  await button('删除预设').props.onClick();
+  assert.equal(await button('确认删除').props.onClick(),true);
+  assert.equal(api.calls.findLast(r => r.body?.action === 'delete-preset').body.updatedAt,'2026-12-08T11:01:00Z');
   assert.equal(field('localinfer-preset-select').props.value, '');
   controller.dispose();
 });
@@ -1988,13 +2848,13 @@ test('managed Basalt uses its registered runtime and reports external Engram pre
       resolve(reply({ ok: true }));
     };
   }));
-  await controller.refresh(); controller.select(id);
+  await controller.refresh(); controller.openModel(id);
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const runtime = element(view(), (node) => node.props.id === 'ninfer-model-runtime');
   assert.match(strings(runtime), /Basalt CLI/);
   assert.doesNotMatch(strings(runtime), /Native llama/);
   element(view(), (node) => node.props.id === 'ninfer-path-engramPath').props.onChange({ target: { value: engram } });
-  await controller.setLaunchOpen(id, true);
+  tab(view, 'li-detail-script'); await flush();
   assert.match(strings(view()), /Basalt 加载时会把 Engram 合入模型包/);
   const launch = controller.startModel(id);
   await flush();
@@ -2010,41 +2870,345 @@ test('managed Basalt uses its registered runtime and reports external Engram pre
   controller.dispose();
 });
 
-test('the deployment overview precedes the pinned model cards and library', async () => {
+test('managed launch choice: auto preview never starts; pin, last selection and manual mode survive a new workspace', async t => {
+  const data = localinferFixture(), id = 'llamacpp-profile', name = 'auto';
+  const preset = {name, updatedAt:'2026-12-18T06:15:30.000Z'};
+  const named = {mode:'preset',...preset};
+  data.settings.pinnedModelIds = [id];
+  Object.assign(data.models.find(row=>row.id===id), { launchAuto:true, launchPresets:[preset],
+    launchPreference:{identity:'registered',revision:'v0',last:null,default:null} });
+  const calls=[], launches=[];
+  function open(source) {
+    const {controller,api,exports,React,render}=setup(source);t.after(()=>controller.dispose());
+    const live=api.data.models.find(row=>row.id===id);
+    const card=()=>element(render(React.createElement(exports.Studio,{controller})),node=>node.props.id==='localinfer-pinned-grid');
+    const by=key=>element(card(),node=>node.props[key]===id);
+    const dropdown=()=>by('data-preset-switch');
+    api.handlers.set('/launch/preferences',body=>{
+      assert.equal(body.scope,'model'); assert.equal(body.id,id);assert.equal(body.revision,live.launchPreference.revision);
+      assert.ok(!body.script && !body.values && !body.patch);calls.push(body);
+      const preference={...live.launchPreference,revision:`v${calls.length}`};
+      if(body.action==='select')preference.last=body.choice;
+      else preference.default=body.action==='clear-default'?null:body.choice;
+      live.launchPreference=preference;
+      return reply({ok:true,id,scope:'model',preference});
+    });
+    api.handlers.set('/launch',body=>{
+      const plan={id,mode:'auto',backend:'llamacpp',supported:true,values:{'ctx-size':131072,parallel:4},reasons:['KV fit'],warnings:[]};
+      if(body.action==='preview-auto')return reply(plan);
+      launches.push(body);return reply({id,ok:true,status:'starting',...(body.action==='start-auto'?{plan}:{})});
+    });
+    return {api, live, controller, card, dropdown, by, choose:value=>dropdown().props.onChange({target:{value}}),
+      star:()=>by('data-preset-default').props.onClick(),start:()=>element(card(),node=>node.props['data-model-quick-action']==='start').props.onClick()};
+  }
+  const first=open(data);await first.controller.refresh();
+  assert.equal(first.dropdown().props.value,'auto');assert.equal(first.api.calls.filter(c=>c.method==='POST').length,0);
+  assert.doesNotMatch(strings(first.card()),/预览自动参数|本机|手动参数|KV fit/);
+  first.by('data-card-more').props.onClick();
+  assert.equal(await first.by('data-auto-preview').props.onClick(),true);
+  assert.match(strings(first.card()),/128K/);assert.match(strings(first.card()),/KV fit/);
+  assert.equal(launches.length,0);
+  await first.start();assert.deepEqual(launches,[{id,action:'start-auto'}]);
+  await first.choose('preset:auto'); assert.deepEqual(first.live.launchPreference.last,named);
+  await first.star();assert.equal(first.by('data-preset-default').props['aria-pressed'],true);
+  await first.choose('manual');assert.equal(first.dropdown().props.value,'manual');
+  assert.equal(first.live.launchPreference.last.mode,'manual');assert.deepEqual(first.live.launchPreference.default,named);
+  await first.controller.refresh(true);assert.equal(first.dropdown().props.value,'manual');
+  assert.equal(launches.length,1);assert.deepEqual(calls.map(c=>c.action),['select','set-default','select']);
+  const second=open(first.api.data);await second.controller.refresh();
+  assert.equal(second.dropdown().props.value,'preset:auto');
+  assert.equal(launches.length,1);await second.start();assert.deepEqual(launches[1],{action:'start-preset',id,...preset});
+  second.by('data-card-more').props.onClick();
+  await second.star();assert.equal(second.dropdown().props.value,'manual');
+  assert.equal(second.live.launchPreference.default,null);
+  await second.start();assert.deepEqual(second.api.calls.filter(c=>c.path==='/start').map(c=>c.body),[{id}]);
+  assert.equal(launches.length,2);
+  const third=open(second.api.data);await third.controller.refresh();assert.equal(third.dropdown().props.value,'manual');
+});
+
+test('rapid choice writes are ordered, an older poll cannot replace a new default, and a rebound model forgets ephemeral choices',async t=>{
+  const data=localinferFixture(),id='llamacpp-profile';
+  const preset={name:'A',updatedAt:'2026-12-18T06:12:34.000Z'};
+  Object.assign(data.models.find(m=>m.id===id),{launchAuto:true,launchPreference:{identity:'A',revision:'1',last:null,default:null},launchPresets:[preset]});
+  const {controller,api,exports,React,render}=setup(data);t.after(()=>controller.dispose());
+  const live=api.data.models.find(m=>m.id===id);
+  const card=()=>element(render(React.createElement(exports.Studio,{controller})),n=>n.props.className==='ninfer-deployment');
+  const select=()=>element(card(),n=>n.props['data-preset-switch']===id);
+  await controller.refresh();controller.openModel(id);
+  const revisions=[];let unlock;
+  const gate=new Promise(done=>{unlock=done;});
+  api.handlers.set('/launch/preferences',async body=>{
+    revisions.push(body.revision);await gate;
+    const preference={...live.launchPreference,revision:String(Number(body.revision)+1),[body.action==='select'?'last':'default']:body.choice};
+    live.launchPreference=preference;return reply({ok:true,id,scope:'model',preference});
+  });
+  const a=select().props.onChange({target:{value:'manual'}});
+  const b=select().props.onChange({target:{value:'preset:A'}});
+  assert.equal(select().props.value,'preset:A');assert.equal(await controller.startModel(id),false);
+  unlock();assert.deepEqual(await Promise.all([a,b]),[true,true]);assert.deepEqual(revisions,['1','2']);
+  assert.deepEqual(live.launchPreference.last,{mode:'preset',...preset});
+  let release;const snapshot=reply(json(api.data));api.handlers.set('/status',()=>new Promise(done=>{release=()=>done(snapshot);}));
+  const older=controller.refresh(true);await controller.setLaunchDefault(id,false);release();await older;
+  assert.equal(element(card(),n=>n.props['data-preset-default']===id).props['aria-pressed'],true);
+  api.handlers.delete('/status');live.launchPreference={identity:'B',revision:'4',last:null,default:null};await controller.refresh(true);
+  assert.equal(select().props.value,'auto');
+  assert.ok(!api.calls.some(c=>c.path==='/start'||c.path==='/launch'));
+});
+
+test('a late auto preview and a failed default write cannot cross a binding or version change',async t=>{
+  const data=localinferFixture(),id='llamacpp-profile';
+  Object.assign(data.models.find(m=>m.id===id),{launchAuto:true,launchPreference:{identity:'A',revision:'r1',last:null,default:null},launchPresets:[]});
+  const {controller,api,exports,render,React}=setup(data);t.after(()=>controller.dispose());
+  const live=api.data.models.find(m=>m.id===id);
+  const card=()=>element(render(React.createElement(exports.Studio,{controller})),n=>n.props.className==='ninfer-deployment');
+  const by=key=>element(card(),n=>n.props[key]===id);
+  await controller.refresh();controller.openModel(id);
+  let finish;
+  api.handlers.set('/launch',body=>{
+    assert.deepEqual(body,{id,action:'preview-auto'});
+    return new Promise(done=>{finish=()=>done(reply({mode:'auto',id,values:{parallel:2},reasons:['old-binding']}));});
+  });
+  const pending=by('data-auto-preview').props.onClick();
+  assert.equal(await controller.startModel(id),false);
+  live.launchPreference={identity:'B',revision:'r2',last:null,default:null};await controller.refresh(true);finish();
+  assert.equal(await pending,false);assert.doesNotMatch(strings(card()),/old-binding/);
+  api.handlers.set('/launch/preferences',body=>{
+    assert.equal(body.action,'set-default');assert.deepEqual(body.choice,{mode:'auto'});
+    live.launchPreference={identity:'B',revision:'r3',last:null,default:{mode:'manual'}};
+    return reply({error:{code:'LAUNCH_PREFERENCE_STALE',message:'changed'}},409);
+  });
+  assert.equal(await by('data-preset-default').props.onClick(),false);
+  assert.equal(by('data-preset-switch').props.value,'manual');
+  const failed = controller.getSnapshot().preferenceStatus['model:'+id];
+  assert.equal(controller.retryPreference(id,false,failed),false);
+  assert.equal(api.calls.filter(c=>c.path==='/launch/preferences').length,1);
+  live.launchPreference=null;await controller.refresh(true);
+  assert.match(strings(card()),/启动偏好不可用/);assert.equal(await controller.startModel(id),false);
+  assert.ok(!api.calls.some(c=>['/start','/stop','/configure'].includes(c.path)));
+});
+
+test('choosing a preset never submits; pinned, workspace and catalog Start share one versioned selection', async t => {
+  const data = localinferFixture(), id = 'llamacpp-profile';
+  const preset = { name:'FAST', updatedAt:'2026-12-18T02:03:04.000Z' };
+  const second = { name:'WIDE', updatedAt:'2026-12-18T02:03:05.000Z' };
+  data.settings.pinnedModelIds = [id];
+  Object.assign(data.models.find(m => m.id === id), { launchPresets: [preset,second], launchScript:'/isolated/llama-server -m /models/llamacpp' });
+  const {controller,api,exports,React,render} = setup(data); t.after(() => controller.dispose());
+  const ui = () => render(React.createElement(exports.Studio, {controller}));
+  const live = api.data.models.find(m => m.id === id), posts = [];
+  api.handlers.set('/launch', body => {
+    posts.push(body); Object.assign(live,{status:'running',activeLaunchPreset:body.name});
+    return reply({ok:true,id,status:'running',activeLaunchPreset:body.name});
+  });
+  await controller.refresh();
+  const grid = () => element(ui(), n => n.props.id === 'localinfer-pinned-grid');
+  const select = () => element(grid(), n => n.props['data-preset-switch'] === id);
+  const choose = value => select().props.onChange({target:{value}});
+  const quick = action => element(grid(),n=>n.props['data-model-quick-action'] === action);
+  assert.equal(select().props.disabled,false);
+  assert.notEqual(controller.getSnapshot().selectedId, id);
+  const before = api.calls.length;
+  assert.equal(await choose('WIDE'),true);
+  assert.equal(await choose('FAST'),true);
+  assert.equal(select().props.value,'FAST');
+  assert.equal(api.calls.length,before);
+  assert.notEqual(controller.getSnapshot().selectedId,id);
+  await controller.refresh(true);
+  assert.equal(select().props.value,'FAST');
+  assert.equal(posts.length,0);
+  assert.equal(await quick('start').props.onClick(),true);
+  assert.deepEqual(posts,[{id,action:'start-preset',...preset}]);
+  assert.equal(controller.getSnapshot().selectedId,id);
+  assert.equal(unique(ui(), 'data-preset-switch', id).props.value, 'FAST');
+  assert.equal(unique(openCard(ui, id), 'data-preset-switch', id).props.value, 'FAST');
+  backToLibrary(ui);
+  unique(ui(), 'data-model-category', 'llamacpp').props.onClick();
+  assert.equal(unique(ui(), 'data-preset-switch', id).props.value, 'FAST');
+  assert.equal(unique(grid(), 'data-preset-switch', id).props.value, 'FAST');
+  assert.equal(elements(unique(ui(), 'id', 'li-catalog-pane-llamacpp'), n => n.props['data-preset-switch'] === id).length, 0);
+  unique(ui(), 'data-model-category', 'all').props.onClick();
+  assert.equal(select().props.value, 'FAST');
+  assert.equal(posts.length, 1);
+  controller.edit(id,{port:'9054'});
+  await choose('WIDE'); assert.equal(posts.length,1);
+  assert.equal(select().props.value,'WIDE');
+  assert.match(strings(grid()),/运行中：FAST/);
+  assert.equal(elements(grid(), n=>n.props['data-preset-start-confirm']).length,0);
+  assert.equal(await quick('restart').props.onClick(),false);
+  assert.match(strings(grid()),/未保存/);
+  const confirm = () => element(grid(),n => n.props['data-preset-start-confirm'] === id);
+  const prior = confirm();
+  await choose('FAST'); await choose('WIDE');
+  assert.equal(await prior.props.onClick(),false);
+  assert.equal(posts.length,1);
+  await quick('restart').props.onClick();
+  await confirm().props.onClick();
+  assert.deepEqual(posts[1],{id,action:'start-preset',...second,restart:true});
+  assert.equal(controller.getSnapshot().drafts[id].value.port,'9054');
+  assert.equal(select().props.value,'WIDE');
+  assert.equal(elements(grid(),n=>n.props['data-model-quick-action']==='restart').length,0);
+  live.inflight=1;await controller.refresh(true);
+  assert.equal(await choose('FAST'),true);assert.equal(quick('restart').props.disabled,true);
+  assert.equal(await controller.startModel(id),false);
+  assert.equal(posts.length,2);assert.ok(!api.calls.some(c=>['/start','/stop','/configure'].includes(c.path)));
+});
+
+test('an API connection card saves only registered settings; data returned by the server drives the switch', async t => {
+  const data=localinferFixture(), id='my-api';
+  data.models.push({ id, name:'Endpoint', status:'stopped', engineType:'llamacpp', connectMode:'endpoint', baseUrl:'https://fixture.invalid',remoteModelId:'foreign', options:{}, hasApiKey:true, connectionPresetsSupported:true,launchPresets:[] });
+  const {controller,api,exports,React,render}=setup(data); t.after(()=>controller.dispose());
+  const live = api.data.models.find(m=>m.id===id); const name='Chat'; const updatedAt='2026-12-18T02:03:04.000Z';
+  api.handlers.set('/launch',body=>{
+    if (body.action==='save-connection-preset') {
+      assert.deepEqual(body,{id,name,action:'save-connection-preset',updatedAt:null});
+      live.launchPresets=[{name,updatedAt}];return reply({ok:true,id,presets:live.launchPresets});
+    }
+    assert.deepEqual(body,{id,name,updatedAt,action:'start-preset'});
+    Object.assign(live,{status:'running',activeLaunchPreset:name});return reply({ok:true,id,status:'running'});
+  });
+  await controller.refresh(); controller.select(id);
+  const card=()=>element(render(React.createElement(exports.Studio,{controller})),n=>n.props['data-model-id']===id);
+  const control=key=>element(card(),n=>n.props[key]===id);
+  assert.equal(elements(card(),n=>n.props['data-preset-switch']===id).length,0);
+  control('data-card-more').props.onClick();
+  control('data-preset-manage').props.onClick();
+  control('data-preset-name').props.onChange({target:{value:name}});
+  assert.equal(await control('data-preset-save').props.onClick(),true);
+  const before=api.calls.length;
+  assert.equal(await control('data-preset-switch').props.onChange({target:{value:name}}),true);
+  assert.equal(api.calls.length,before);
+  assert.equal(await element(card(),n=>n.props['data-model-quick-action']==='start').props.onClick(),true);
+  assert.equal(control('data-preset-switch').props.value,name);
+});
+
+test('a selection cannot auto-run, fall back on a changed version, or leak across model IDs', async t => {
+  const data=localinferFixture(),id='llamacpp-profile',other='sglang-profile';
+  const preset={name:'one',updatedAt:'2026-12-18T05:32:10.917Z'};
+  for (const m of data.models.filter(m=>[id,other].includes(m.id))) Object.assign(m,{launchPresets:[preset], launchScript:'fixture'});
+  const {controller,api,exports,React,render}=setup(data); t.after(()=>controller.dispose());
+  await controller.refresh();controller.openModel(id);
+  const card=()=>element(render(React.createElement(exports.Studio,{controller})),n=>n.props.className==='ninfer-deployment');
+  const select=()=>element(card(),n=>n.props['data-preset-switch']===id);
+  select().props.onChange({target:{value:'one'}});
+  assert.equal(Object.keys(controller.getSnapshot().presetChoices).length,1);
+  controller.openModel(other);
+  assert.equal(element(card(),n=>n.props['data-preset-switch']===other).props.value,'');
+  api.data.models.find(m=>m.id===id).launchPresets[0].updatedAt='2026-12-18T05:32:11.917Z';
+  await controller.refresh(true);controller.openModel(id);
+  assert.match(strings(card()),/预设已变化/);
+  assert.equal(await controller.startModel(id),false);
+  assert.equal(select().props.onChange({target:{value:''}}),true);
+  assert.equal(api.calls.filter(c=>c.method==='POST').length,0);
+  await controller.startModel(id);
+  assert.deepEqual(api.calls.filter(c=>c.method==='POST').map(c=>[c.path,c.body]),[['/start',{id}]]);
+});
+
+test('single-node library and pins exclude deployments and distributed RPC while retaining standalone models', async () => {
+  const data = catalogFixture();
+  data.models.push({ ...data.models[0], id: 'distributed', name: 'Distributed Mango', deploymentId: 'mango', connectMode: 'endpoint', nodeId: 'deployment-mango' },
+    { ...data.models[0], id: 'sharded', name: 'RPC Orange', rpcNodeIds: ['spark-b'] },
+    { ...data.models[0], id: 'standalone', name: 'Single Apple', nodeId: 'spark-b' });
+  data.settings.pinnedModelIds = ['distributed', 'sharded', 'standalone'];
+  const { controller, exports, React, render } = setup(data);
+  try {
+    await controller.refresh();
+    const view = () => render(React.createElement(exports.Studio, { controller }));
+    const tree = view();
+    assert.doesNotMatch(strings(element(tree, node => node.props.id === 'localinfer-pinned-grid')), /Distributed Mango|RPC Orange/);
+    assert.match(strings(unique(tree, 'id', 'localinfer-pinned-grid')), /Single Apple/);
+    unique(tree, 'data-model-category', 'ninfer').props.onClick();
+    const library = strings(unique(view(), 'id', 'localinfer-catalog-grid'));
+    assert.doesNotMatch(library, /Distributed Mango|RPC Orange/);
+    assert.doesNotMatch(library, /Single Apple/);
+    assert.match(strings(unique(view(),'id','localinfer-pinned-grid')), /Single Apple/);
+    controller.select('distributed');
+    assert.notEqual(controller.getSnapshot().selectedId, 'distributed');
+  } finally { controller.dispose(); }
+});
+
+test('manual RPC addresses and registered workers resolve to the same machine group without joining the single-node catalog', async () => {
+  const data = catalogFixture();
+  data.nodes = [{ id:'local', kind:'local', name:'Head' }, { id:'worker', kind:'ssh', name:'Remote Spark', rpcEndpoint:'[fd00::2]:5533' }];
+  const manual = data.models.find(model => model.id === 'gguf-0');
+  const managed = data.models.find(model => model.id === 'gguf-1');
+  manual.options.rpc = '  [fd00::2]:5533  ';
+  managed.rpcNodeIds = ['worker'];
+  const preset={name:'RPC pair',updatedAt:'2026-12-18T05:32:10.917Z'};
+  managed.launchPresets=[preset];
+  data.settings.pinnedModelIds = [manual.id];
+  const { controller, api, exports, React, render } = setup(data);
+  attachDeployments(api, { configured:false, models:[] });
+  try {
+    await controller.refresh(); await controller.refreshDeployments();
+    const view = () => render(React.createElement(exports.Studio, { controller }));
+    unique(view(), 'data-model-category', 'llamacpp').props.onClick();
+    const single = view();
+    assert.equal(elements(single, node => node.props['data-model-backend'] === 'llamacpp').length, 40);
+    assert.equal(elements(single, node => [manual.id, managed.id].includes(node.props['data-model-id'])).length, 0);
+    const multi = render(React.createElement(exports.DeploymentsView, { state:controller.getSnapshot(), controller }));
+    const groups = elements(multi, node => node.props['data-deployment-group']);
+    assert.equal(groups.length, 1);
+    assert.match(strings(groups[0]), /Head.*Remote Spark/);
+    assert.deepEqual(elements(groups[0], node => node.props['data-deployment-id']).map(node => node.props['data-deployment-id']), [manual.id, managed.id]);
+    assert.deepEqual(elements(groups[0], node => node.props['data-preset-switch']).map(node => node.props['data-preset-switch']), [manual.id, managed.id]);
+    const before=api.calls.length;
+    const selector=element(groups[0], node=>node.props['data-preset-switch']===managed.id);
+    selector.props.onChange({target:{value:preset.name}});
+    assert.equal(api.calls.length,before);
+    const updated=render(React.createElement(exports.DeploymentsView,{state:controller.getSnapshot(),controller}));
+    const rpcCard=element(updated,n=>n.props['data-deployment-id']===managed.id);
+    api.handlers.set('/launch',()=>reply({ok:true,status:'starting',id:managed.id}));
+    const button=element(rpcCard,n=>n.type==='button'&&strings(n)==='启动');
+    assert.equal(await button.props.onClick(),true);
+    assert.deepEqual(api.calls.filter(c=>c.path==='/launch').map(c=>c.body),[{action:'start-preset',id:managed.id,...preset}]);
+  } finally { controller.dispose(); }
+});
+
+test('resource header precedes pinned cards and library, without duplicate entries, controls or detail', async () => {
   const data = catalogFixture();
   data.settings.pinnedModelIds = ['qwen'];
   const { controller, api, exports, React, render } = setup(data);
-  await controller.refresh(); controller.selectCatalogCategory('llamacpp');
+  await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const pinned = () => element(view(), (node) => node.props.id === 'localinfer-pinned-grid');
   assert.match(strings(pinned()), /Qwen3 30B.*Ninfer/);
   const tree = view(), sequence = flatten(tree);
-  const overview = element(tree, (node) => node.props.className === 'localinfer-model-workspace');
-  const pinSection = element(tree, (node) => node.props.className === 'localinfer-pinned-models');
-  const library = element(tree, (node) => node.props.className === 'ninfer-model-section');
+  const overview = element(tree, node => String(node.props.className).split(' ').includes('li-global-resources'));
+  const pinSection = unique(tree, 'id', 'localinfer-pinned-grid');
+  const library = unique(tree, 'id', 'localinfer-catalog-grid');
   assert.ok(sequence.indexOf(overview) < sequence.indexOf(pinSection));
-  assert.ok(sequence.indexOf(pinSection) < sequence.indexOf(library));
-  assert.equal(elements(tree, (node) => node.props.id === 'localinfer-pinned-grid').length, 1);
+  const divider=unique(tree,'id','localinfer-list-title');
+  assert.match(strings(divider),/模型列表/);
+  assert.equal(library.props['aria-labelledby'],divider.props.id);
+  assert.ok(sequence.indexOf(pinSection) < sequence.indexOf(divider) && sequence.indexOf(divider) < sequence.indexOf(library));
+  assert.equal(elements(tree, node => node.props.className === 'localinfer-model-workspace').length, 0);
+  assert.equal(elements(library, node => node.props['data-model-id'] === 'qwen').length, 0);
   const button = element(element(tree, (node) => node.props['data-model-id'] === 'gguf-0'), (node) => node.props['aria-label'] === '置顶 GGUF 0');
   await button.props.onClick();
   assert.deepEqual(api.calls.find((call) => call.path === '/settings').body, { pinnedModelIds: ['qwen', 'gguf-0'] });
   await controller.refresh();
   assert.match(strings(pinned()), /GGUF 0.*llama\.cpp/);
+  assert.equal(elements(view(), node => node.props['data-model-id'] === 'gguf-0').length, 1);
   const pinnedCard = element(pinned(), (node) => node.props['data-model-id'] === 'gguf-0');
   const actions = element(pinnedCard, (node) => node.props.className === 'localinfer-card-actions');
   const buttons = elements(actions, (node) => node.type === 'button');
   assert.equal(buttons.length, 3);
-  const [manage, pin, run] = buttons;
-  assert.equal(manage.props.title, '管理');
+  assert.deepEqual(elements(pinnedCard,n=>n.props['data-model-open']).map(n=>n.props['data-model-open']),['parameters','logs']);
+  const more=unique(actions,'data-card-more','gguf-0'), pin=unique(pinnedCard,'aria-label','取消置顶 GGUF 0');
+  assert.equal(more.props['aria-expanded'],false);
+  more.props.onClick();
+  const manage=unique(pinned(),'aria-label','管理 GGUF 0 的模型权重文件');
+  const run = unique(actions, 'data-model-quick-action', 'start');
+  assert.equal(strings(manage), '模型文件');
   assert.equal(manage.props['aria-haspopup'], 'dialog');
   assert.equal(pin.props['aria-label'], '取消置顶 GGUF 0');
   assert.equal(pin.props['aria-pressed'], true);
   assert.equal(run.props['data-model-quick-action'], 'start');
-  for (const iconButton of [manage, pin]) {
+  for (const iconButton of [more, pin]) {
     assert.equal(strings(iconButton), '');
     assert.equal(element(iconButton, (node) => node.type === 'svg').props['aria-hidden'], true);
   }
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  enginePage(view, 'runtimes');
   const engine = () => element(view(), (node) => node.props['data-settings-backend'] === 'llamacpp');
   await element(engine(), (node) => node.props.role === 'switch').props.onChange({ target: { checked: false } });
   assert.match(strings(engine()), /已隐藏/);
@@ -2066,7 +3230,7 @@ test('cache directory discovery can append a draft root without saving or scanni
   ] }));
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), node => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'directories');
   const group = () => element(view(), node => node.props.id === 'localinfer-directory-settings');
   await element(group(), node => node.props['data-directory-action'] === 'discover').props.onClick();
   assert.match(strings(group()), /Hugging Face/);
@@ -2088,10 +3252,11 @@ test('the directory group can preview, persist, and register an explicit list of
   api.handlers.set('/scan', (body) => reply({ register: body.register, found: [detection], library: { entries: [detection], roots: roots.map((path) => ({ path, status: 'scanned', files: 1 })) }, counts: { detected: 2, registerable: 1, registered: body.register ? 1 : 0 } }));
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'directories');
   const group = () => element(view(), (node) => node.props.id === 'localinfer-directory-settings');
   element(group(), (node) => node.props.id === 'ninfer-model-roots').props.onChange({ target: { value: ' /one \n /two \n/one' } });
   const trigger = (mode) => element(group(), (node) => node.props['data-directory-action'] === mode).props.onClick();
+  assert.equal(unique(group(), 'data-directory-action', 'scan').props.disabled, true);
   await trigger('preview');
   assert.match(strings(group()), /扫描预览.*检测到 2.*可登记 1.*已登记 0/);
   assert.match(strings(element(group(), (node) => node.props.id === 'localinfer-scan-detections')), /Detected GGUF.*llama\.cpp · 可登记.*\/one\/new\.gguf/);
@@ -2099,12 +3264,170 @@ test('the directory group can preview, persist, and register an explicit list of
   assert.deepEqual(api.data.settings.modelRoots, ['/models']);
   await trigger('save');
   assert.deepEqual(api.data.settings.modelRoots, roots);
+  assert.equal(unique(group(), 'data-directory-action', 'scan').props.disabled, false);
   await trigger('scan');
   assert.match(strings(group()), /登记扫描结果.*已登记 1/);
   assert.deepEqual(api.calls.filter((call) => call.method === 'POST').map(({ path, body }) => [path, body]), [
     ['/scan', { roots, register: false }], ['/settings', { modelRoots: roots }], ['/scan', { roots, register: true }],
   ]);
   controller.dispose();
+});
+
+test('local app discovery opens on demand and imports individual runtimes through Settings', async (t) => {
+  const { controller, api, exports, React, render } = setup();
+  t.after(() => controller.dispose());
+  const lm = { path: '/apps/lm/link/llama-server', realPath: '/apps/lm/bin/llama-server', source: 'lm-studio', runtimeId: null };
+  const unsloth = { path: '/apps/unsloth/bin/llama-server', realPath: '/apps/unsloth/bin/llama-server', source: 'unsloth', runtimeId: null };
+  const registered = { path: '/apps/unsloth/old/llama-server', realPath: '/apps/unsloth/old/llama-server', source: 'unsloth', runtimeId: 'known' };
+  const modelRoot = '/apps/lm/models';
+  api.data.runtimes = [{ id: 'known', backendId: 'llamacpp', path: '/known/llama-server' }];
+  const apps = [
+    { id: 'lm-studio', modelRoots: [modelRoot], runtimes: [lm] },
+    { id: 'unsloth', modelRoots: [], runtimes: [unsloth, registered] },
+  ];
+  api.handlers.set('/local-apps', (body) => {
+    if (!body) return reply({ apps });
+    if (body.source === 'lm-studio') {
+      const runtime = { id: 'imported-lm', backendId: 'llamacpp', path: '/another/link/llama-server', file: { realPath: lm.realPath } };
+      api.data.runtimes.push(runtime);
+      return reply({ ok: true, runtime, importStatus: 'imported' });
+    }
+    return reply({ ok: true, runtime: api.data.runtimes.find((runtime) => runtime.id === 'existing-unsloth'), importStatus: 'existing' });
+  });
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const field = (id) => element(view(), (node) => node.props.id === id);
+  const discovery = () => field('localinfer-local-apps');
+  const candidate = (path) => element(discovery(), (node) => node.props['data-local-app-runtime'] === path);
+  const importButton = (path) => element(candidate(path), (node) => node.type === 'button');
+  const calls = (method) => api.calls.filter((call) => call.path === '/local-apps' && call.method === method);
+  settingsPage(view, 'directories');
+  assert.equal(elements(view(), (node) => node.props.id === 'localinfer-local-apps').length, 0);
+  api.data.canDiscoverLocalApps = true;
+  await controller.refresh(true);
+  assert.equal(calls('GET').length, 0);
+  const open = () => discovery().props.onToggle({ currentTarget: { open: true } });
+  assert.equal(await open(), true);
+  assert.match(strings(discovery()), /LM Studio.*Unsloth/);
+  assert.match(strings(candidate(registered.path)), /已登记/);
+  assert.equal(elements(candidate(registered.path), (node) => node.type === 'button').length, 0);
+  assert.ok(strings(candidate(lm.path)).includes(lm.path));
+  assert.ok(strings(candidate(lm.path)).includes(lm.realPath));
+  assert.equal(calls('POST').length, 0);
+  await controller.refresh(true);
+  await open();
+  assert.equal(calls('GET').length, 1);
+
+  const clickImport = importButton(lm.path).props.onClick;
+  assert.equal(await clickImport(), true);
+  assert.match(strings(discovery()), /运行时已导入/);
+  assert.match(strings(candidate(lm.path)), /已登记/);
+  assert.equal(await clickImport(), false);
+  assert.equal(controller.getSnapshot().data.runtimes.some((runtime) => runtime.id === 'imported-lm'), true);
+  assert.equal(calls('GET').length, 1);
+
+  api.data.runtimes.push({ id: 'existing-unsloth', backendId: 'llamacpp', path: unsloth.path });
+  assert.equal(await importButton(unsloth.path).props.onClick(), true);
+  assert.match(strings(discovery()), /此运行时已登记。/);
+  assert.match(strings(candidate(unsloth.path)), /已登记/);
+  assert.deepEqual(calls('POST').map(({ body }) => body), [
+    { action: 'import-runtime', source: 'lm-studio', path: lm.path },
+    { action: 'import-runtime', source: 'unsloth', path: unsloth.path },
+  ]);
+  const english = JSON.parse(await readFile(new URL('../lib/locale-en.json', import.meta.url), 'utf8'));
+  api.handlers.set('/locale/en', () => reply(english));
+  await controller.setLanguage('en');
+  assert.match(strings(discovery()), /Discover local apps.*Rescan.*This runtime is already registered.*Add directory and preview/);
+  assert.match(strings(candidate(unsloth.path)), /Registered/);
+  assert.equal(calls('GET').length, 1);
+});
+
+test('adding a discovered model directory previews the current draft and leaves save and registration explicit', async (t) => {
+  const { controller, api, exports, React, render } = setup();
+  t.after(() => controller.dispose());
+  api.data.canDiscoverLocalApps = true;
+  const root = 'C:\\Users\\Fixture User\\Unsloth\\models';
+  api.handlers.set('/local-apps', () => reply({ apps: [
+    { id: 'lm-studio', modelRoots: ['/models', '/apps/lm/models'], runtimes: [] },
+    { id: 'unsloth', modelRoots: [root], runtimes: [] },
+  ] }));
+  api.handlers.set('/scan', ({ roots, register }) => reply({ register, counts: { detected: roots.length, registered: register ? 1 : 0 } }));
+  api.handlers.set('/settings', ({ modelRoots }) => { api.data.settings.modelRoots = modelRoots; return reply({ ok: true }); });
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const field = (id) => element(view(), (node) => node.props.id === id);
+  const row = (path) => element(field('localinfer-local-apps'), (node) => node.props['data-local-app-root'] === path);
+  const action = (mode) => element(field('localinfer-directory-settings'), (node) => node.props['data-directory-action'] === mode).props.onClick;
+  const writes = () => api.calls.filter((call) => call.method === 'POST').map(({ path, body }) => [path, body]);
+  settingsPage(view, 'directories');
+  await field('localinfer-local-apps').props.onToggle({ currentTarget: { open: true } });
+  assert.match(strings(row('/models')), /已保存目录/);
+  const draft = '/models\n /draft already staged \n';
+  field('ninfer-model-roots').props.onChange({ target: { value: draft } });
+  tab(view, 'li-settings-workspace');
+  field('ninfer-path-enginePath').props.onChange({ target: { value: '/unsaved/engine' } });
+  tab(view, 'li-settings-directories');
+  const add = element(row(root), (node) => node.type === 'button');
+  assert.equal(strings(add), '添加目录并预览');
+  assert.equal(await add.props.onClick(), true);
+  assert.equal(await add.props.onClick(), false);
+  assert.equal(field('ninfer-model-roots').props.value, draft + root);
+  tab(view, 'li-settings-workspace');
+  assert.equal(field('ninfer-path-enginePath').props.value, '/unsaved/engine');
+  tab(view, 'li-settings-directories');
+  assert.match(strings(row(root)), /已添加到目录草稿/);
+  assert.match(strings(field('localinfer-directory-settings')), /扫描预览.*已登记 0/);
+  assert.match(strings(field('localinfer-local-apps')), /保存目录.*扫描并登记/);
+  assert.deepEqual(api.data.settings.modelRoots, ['/models']);
+  const roots = ['/models', '/draft already staged', root];
+  assert.deepEqual(writes(), [['/scan', { roots, register: false }]]);
+
+  await action('save')();
+  assert.deepEqual(api.data.settings.modelRoots, roots);
+  assert.equal(api.data.settings.enginePath, '/opt/ninfer/ninfer');
+  tab(view, 'li-settings-workspace');
+  assert.equal(field('ninfer-path-enginePath').props.value, '/unsaved/engine');
+  tab(view, 'li-settings-directories');
+  assert.match(strings(row(root)), /已保存目录/);
+  await action('scan')();
+  assert.deepEqual(writes(), [
+    ['/scan', { roots, register: false }], ['/settings', { modelRoots: roots }], ['/scan', { roots, register: true }],
+  ]);
+});
+
+test('local app discovery cancels stale reads and supports rescan after an error', async (t) => {
+  const { controller, api, exports, React, render } = setup();
+  t.after(() => controller.dispose());
+  api.data.canDiscoverLocalApps = true;
+  let release, firstSignal;
+  api.handlers.set('/local-apps', (_body, { signal }) => new Promise((resolve) => { release = resolve; firstSignal = signal; }));
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  settingsPage(view, 'directories');
+  const discovery = () => element(view(), (node) => node.props.id === 'localinfer-local-apps');
+  const toggle = (open) => discovery().props.onToggle({ currentTarget: { open } });
+  const rescan = () => element(discovery(), (node) => node.props['data-local-app-action'] === 'rescan');
+  const stale = toggle(true);
+  assert.match(strings(discovery()), /正在查找…/);
+  assert.equal(rescan().props.disabled, true);
+  assert.equal(await toggle(true), false);
+  toggle(false);
+  assert.equal(firstSignal.aborted, true);
+  api.handlers.set('/local-apps', () => reply({ error: { message: '本机应用扫描暂不可用' } }, 503));
+  assert.equal(await toggle(true), false);
+  release(reply({ apps: [{ id: 'lm-studio', modelRoots: ['/obsolete/cache'], runtimes: [] }] }));
+  assert.equal(await stale, false);
+  assert.doesNotMatch(strings(discovery()), /obsolete/);
+  assert.match(strings(element(discovery(), (node) => node.props.role === 'alert')), /本机应用扫描暂不可用/);
+  assert.equal(controller.getSnapshot().error, '');
+
+  api.handlers.set('/local-apps', () => reply({ apps: [] }));
+  assert.equal(await rescan().props.onClick(), true);
+  for (const id of ['lm-studio', 'unsloth']) {
+    assert.match(strings(element(discovery(), (node) => node.props['data-local-app'] === id)), /未找到模型目录或可用运行时/);
+  }
+  assert.equal(elements(discovery(), (node) => node.props.role === 'alert').length, 0);
+  assert.deepEqual(api.calls.filter((call) => call.path === '/local-apps').map((call) => call.method), ['GET', 'GET', 'GET']);
 });
 
 test('engine removal requires selecting a registered package, reviewing associated files, and confirming the server token', async () => {
@@ -2121,7 +3444,7 @@ test('engine removal requires selecting a registered package, reviewing associat
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  enginePage(view, 'runtimes');
   await element(view(), (node) => node.props['aria-label'] === '移除 llama.cpp 运行时').props.onClick();
   const panel = () => element(view(), (node) => node.props.id === 'localinfer-engine-removal');
   assert.equal(element(panel(), (node) => node.props.name === 'localinfer-engine-models').props.checked, true);
@@ -2152,7 +3475,7 @@ test('engine setup checks the chosen source and discards mismatched plans before
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const field = (id) => element(view(), (node) => node.props.id === id);
-  field('ninfer-tab-settings').props.onClick(); await flush();
+  enginePage(view, 'install'); await flush();
   field('localinfer-setup-source').props.onChange({ target: { value: 'mirror' } });
   await field('localinfer-setup-plan').props.onClick();
   assert.equal(field('localinfer-setup-start').props.disabled, false);
@@ -2184,7 +3507,7 @@ test('GitHub recommendations are checked against the selected model and applied 
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const field = (id) => element(view(), (node) => node.props.id === id);
-  field('ninfer-tab-settings').props.onClick(); await flush();
+  settingsPage(view, 'recommendations'); await flush();
   element(field('localinfer-recommendations'), (node) => node.type === 'button' && strings(node) === '添加来源').props.onClick();
   field('ninfer-path-recommendationName').props.onChange({ target: { value: 'Fixture recommended settings' } });
   field('ninfer-path-recommendationUrl').props.onChange({ target: { value: 'https://github.com/example/localinfer-test' } });
@@ -2241,7 +3564,7 @@ test('directory detections open a format-aware import for the verified native Te
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const field = (id) => element(view(), (node) => node.props.id === id);
-  field('ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'directories');
   await element(view(), (node) => node.props['data-directory-action'] === 'preview').props.onClick();
   element(view(), (node) => node.props['data-bind-model-entry'] === entry.id).props.onClick();
   assert.equal(field('ninfer-path-importModelPath').props.value, entry.path);
@@ -2271,6 +3594,7 @@ test('historical argv preview applies sanitized binding fields to the selected d
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const field = (id) => element(view(), (node) => node.props.id === id);
+  openCard(view, 'qwen');
   field('localinfer-binding-model-history-input').props.onChange({ target: { value: script } });
   await field('localinfer-binding-model-history-preview').props.onClick();
   assert.match(strings(field('localinfer-binding-model')), /已省略历史环境/);
@@ -2322,6 +3646,7 @@ test('SSH inventory previews exact remote roots and registers a compatible model
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
+  controller.navigate('deployments', 'nodes');
   const inventory = () => element(view(), (node) => node.props['data-remote-inventory'] === nodeId);
   const roots = (type) => element(inventory(), (node) => node.props['data-remote-roots'] === type);
   const asset = (kind) => element(inventory(), (node) => node.props['data-remote-asset'] === kind);
@@ -2357,19 +3682,27 @@ test('SSH inventory previews exact remote roots and registers a compatible model
   assert.deepEqual(api.calls.filter((call) => call.path === '/nodes').map((call) => call.body).at(-1), { action: 'register-remote', id: nodeId, scanId: 'scan-1', modelId: model.id, runtimeId: runtime.id, engramPath: '/srv/models/engram.gguf', draftPath: '/srv/models/draft.gguf', contextWindow: 32768 });
   assert.equal(controller.getSnapshot().selectedId, profileId);
   assert.equal(controller.getSnapshot().selectedBackend, 'llamacpp');
-  const card = element(view(), (node) => node.props['data-model-id'] === profileId);
+  element(inventory(),n=>n.type==='button' && strings(n)==='查看模型').props.onClick();
+  assert.equal(controller.getSnapshot().view.id,profileId);
+  tab(view, 'ninfer-tab-parameters');
+  const card = unique(view(), 'data-model-id', profileId);
   const remoteIcon = element(card, (node) => node.props.role === 'img' && node.props.className === 'localinfer-remote-icon');
   assert.equal(remoteIcon.props.title, '远端 · Spark 02 · fd42::20');
-  assert.equal(elements(card, (node) => node.props['aria-haspopup'] === 'dialog').length, 1);
-  const filter = element(view(), (node) => node.props['aria-label'] === '按部署节点筛选模型');
+  assert.equal(elements(card, (node) => node.props['aria-haspopup'] === 'dialog').length, 0);
+  unique(card,'data-card-more',profileId).props.onClick();
+  assert.equal(elements(unique(view(),'data-model-id',profileId),node=>node.props['aria-haspopup']==='dialog').length,1);
+  const filter = unique(view(), 'data-model-filter', 'node');
+  assert.equal(filter.props['aria-label'], '按部署节点筛选模型');
   assert.match(strings(filter), /Spark 02 · fd42::20/);
   filter.props.onChange({ target: { value: nodeId } });
   assert.deepEqual(elements(view(), (node) => node.props['data-model-id']).map((node) => node.props['data-model-id']), [profileId]);
-  await element(card, (node) => node.props['aria-label'] === '置顶 ' + model.name).props.onClick();
+  await unique(view(), 'aria-label', '置顶 ' + model.name).props.onClick();
+  unique(view(), 'data-model-filter', 'node').props.onChange({ target: { value: '' } });
   const pinned = element(view(), (node) => node.props.id === 'localinfer-pinned-grid');
   assert.equal(element(pinned, (node) => node.props['data-model-id'] === profileId).props['data-model-backend'], 'llamacpp');
   assert.equal(element(pinned, (node) => node.props.className === 'localinfer-remote-icon').props.title, remoteIcon.props.title);
   assert.equal(element(pinned, (node) => node.props['data-model-quick-action'] === 'start').props.disabled, false);
+  openCard(view, profileId);
   assert.equal(elements(view(), (node) => ['ninfer-path-artifactPath', 'ninfer-model-runtime', 'ninfer-path-modelEnginePath', 'localinfer-binding-model'].includes(node.props.id)).length, 0);
   assert.match(strings(element(view(), (node) => node.props.className?.includes('localinfer-remote-profile'))), /远端模型路径.*\/srv\/models\/qwen4\.gguf.*Remote llama runtime/);
   const button = (name) => element(view(), (node) => node.type === 'button' && strings(node) === name);
@@ -2391,11 +3724,14 @@ test('SSH inventory previews exact remote roots and registers a compatible model
   assert.deepEqual(configures().at(-1).body, { id: profileId, patch: { name: '远端 Qwen4 新名称', port: 19088, options: { 'ctx-size': 32768 } } });
   assert.equal(controller.getSnapshot().data.models.find(row => row.id === profileId).status, 'running');
   assert.equal(port().props.value, '19088');
+  controller.navigate('deployments', 'nodes');
   asset('context').props.onChange({ target: { value: '16384' } });
   await action('register').props.onClick();
   assert.equal(controller.getSnapshot().data.models.find(row => row.id === profileId).options['ctx-size'], 16384);
   assert.match(strings(inventory()), /已更新上下文窗口.*下次加载生效/);
-  element(view(), (node) => node.props.id === 'ninfer-tab-test').props.onClick();
+  tab(view, 'ninfer-tab-parameters');
+  openCard(view, profileId);
+  tab(view, 'li-detail-test');
   await button('发送测试').props.onClick();
   assert.deepEqual(api.calls.find((call) => call.path === '/test').body, { id: profileId, prompt: '请用一句话介绍你自己。', maxTokens: 128 });
   assert.match(strings(view()), /你好，来自本地模型/);
@@ -2415,6 +3751,7 @@ test('SSH inventory previews exact remote roots and registers a compatible model
   });
   await button('停止远端模型').props.onClick();
   assert.deepEqual(api.calls.find((call) => call.path === '/stop').body, { id: profileId });
+  tab(view, 'li-detail-parameters');
   const argv = `/opt/llama/llama-server --model /srv/models/qwen4.gguf --alias ${profileId} --host ::1 --port 19088 --api-key '<managed>' --offline --ctx-size 16384`;
   const edited = argv.replace('16384', '8192');
   api.handlers.set('/launch', (body) => {
@@ -2423,13 +3760,14 @@ test('SSH inventory previews exact remote roots and registers a compatible model
     assert.equal(body.patch.enginePath, undefined);
     return body.action === 'parse' ? reply({ script: edited, patch: { ...body.patch, options: { 'ctx-size': 8192 } } }) : reply({ script: argv });
   });
-  const launch = () => element(view(), (node) => node.props.className === 'localinfer-launch');
-  await launch().props.onToggle({ currentTarget: { open: true } });
+  tab(view, 'li-detail-script');
+  await flush();
   const editor = () => element(view(), (node) => node.props.id === 'localinfer-launch-argv');
   assert.equal(editor().props.value, argv);
   editor().props.onChange({ target: { value: edited } });
   assert.equal(await controller.parseLaunch(profileId), true);
   assert.equal(editor().props.value, edited);
+  backToLibrary(view);
   const pinnedGrid = element(view(), (node) => node.props.id === 'localinfer-pinned-grid');
   await element(pinnedGrid, (node) => node.props['data-model-quick-action'] === 'start').props.onClick();
   const start = api.calls.filter((call) => call.path === '/start').at(-1).body;
@@ -2456,6 +3794,7 @@ test('SSH directory drafts survive remounts and stay scoped to the current conne
     return reply({ nodeId: id, scanId: 'first-scan', models, runtimes, issues: [] });
   });
   await controller.refresh();
+  controller.navigate('deployments', 'nodes');
   let mount = 0;
   const view = () => render(React.createElement(exports.Studio, { controller, key: mount }));
   const roots = (kind) => element(view(), (node) => node.props['data-remote-roots'] === kind);
@@ -2501,6 +3840,7 @@ test('older SSH agents show the upgrade hint and endpoint-only nodes have no rem
   ];
   const { controller, api, exports, React, render } = setup(data);
   await controller.refresh();
+  controller.navigate('deployments', 'nodes');
   const tree = render(React.createElement(exports.Studio, { controller }));
   const inventories = elements(tree, (node) => node.props['data-remote-inventory']);
   assert.deepEqual(inventories.map((node) => node.props['data-remote-inventory']), ['old-ssh']);
@@ -2526,13 +3866,18 @@ test('an empty installation directs users to model import and optional scan sett
   element(form, (node) => node.props['aria-label'] === '关闭模型导入').props.onClick();
   button(empty(), '设置与扫描').props.onClick();
   assert.equal(element(view(), (node) => node.props.id === 'ninfer-pane-settings').props.role, 'tabpanel');
+  assert.equal(unique(view(), 'id', 'li-settings-directories').props['aria-selected'], true);
   const action = (kind) => element(view(), (node) => node.props['data-directory-action'] === kind);
   const roots = (value) => element(view(), (node) => node.props.id === 'ninfer-model-roots').props.onChange({ target: { value } });
   assert.equal(action('preview').props.disabled, true);
+  tab(view, 'li-settings-workspace');
   controller.editSettings({ idleUnloadSeconds: '300' });
   await button(view(), '保存设置').props.onClick();
   const general = api.calls.find((call) => call.path === '/settings').body;
-  assert.deepEqual([general.enginePath, general.llamaEnginePath, general.rpcEnginePath, general.modelRoots], ['', '', '', []]);
+  assert.deepEqual([general.enginePath, general.llamaEnginePath, general.rpcEnginePath, general.idleUnloadSeconds], ['', '', '', 300]);
+  assert.equal(Object.hasOwn(general, 'modelRoots'), false, 'workspace saves must not overwrite separately managed scan directories');
+  assert.deepEqual(api.data.settings.modelRoots, []);
+  tab(view, 'li-settings-directories');
   roots('/fixture/models');
   await action('save').props.onClick();
   roots('');
@@ -2563,7 +3908,9 @@ test('link downloads preview before starting, discard closed-panel polls, and on
     return reply({ job: jobs[0] });
   });
   let downloadEffect, unwatch;
-  React.useEffect = (effect, deps) => { if (deps?.length === 1 && deps[0] === controller) downloadEffect = effect; };
+  React.useEffect = (effect, deps) => {
+    if (React.componentName === 'ModelDownloadPanel' && deps?.length === 1 && deps[0] === controller) downloadEffect = effect;
+  };
   const view = () => {
     downloadEffect = null;
     const tree = render(React.createElement(exports.Studio, { controller }));
@@ -2636,7 +3983,7 @@ test('an unconfigured optional deployment controller has a neutral opt-in view',
   assert.equal(await controller.refreshDeployments(), true);
   const view = () => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
   const empty = element(view(), (node) => node.props['data-localinfer-empty'] === 'deployments');
-  assert.match(strings(empty), /双机部署尚未配置.*启用外部部署控制器/);
+  assert.match(strings(empty), /多机部署尚未配置.*启用外部部署控制器/);
   assert.equal(elements(view(), (node) => node.props['data-deployment-plan'] || node.props['data-deployment-topology'] || node.props['data-deployment-action']).length, 0);
   assert.equal(elements(view(), (node) => node.props.role === 'alert').length, 0);
   attachDeployments(api);
@@ -2654,6 +4001,7 @@ test('stored endpoint keys use write-only drafts, normalized origins, and explic
   const { controller, api, exports, React, render } = setup(data);
   const secret = 'fixture-endpoint-replacement';
   await controller.refresh();
+  controller.openModel(id);
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const field = (name) => element(view(), (node) => node.props.id === name);
   const input = (name, value) => field(name).props.onChange({ target: { value } });
@@ -2705,6 +4053,7 @@ test('node credentials survive polling, require an edit after SSH scope changes,
     ? reply({ error: { code: 'NODE_KEY_RECONFIRM_REQUIRED', message: 'rejected ' + secret } }, 409)
     : reply({ ok: true }));
   await controller.refresh();
+  controller.navigate('deployments', 'nodes');
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const button = (name) => element(view(), (node) => node.type === 'button' && strings(node) === name);
   const field = (name) => element(view(), (node) => node.props.id === 'ninfer-node-' + name);
@@ -2802,12 +4151,15 @@ test('first-run service connection selects an advertised endpoint backend and re
     { action: 'import-endpoint', model: { name: 'Second model', engineType: endpoint.id, connectMode: 'endpoint', baseUrl, remoteModelId: 'service/second' } },
   ]);
   assert.equal(controller.getSnapshot().selectedId, 'second-model');
-  const category = element(view(), (node) => node.props['data-model-category'] === endpoint.id);
-  assert.equal(category.props['aria-pressed'], true);
+  const category = unique(view(), 'data-model-category', endpoint.id);
+  category.props.onClick();
+  assert.equal(unique(view(), 'data-model-category', endpoint.id).props['aria-selected'], true);
+  assert.equal(unique(view(), 'data-model-id', 'second-model').props['data-model-backend'], endpoint.id);
   assert.match(strings(category), /OpenAI 兼容端点/);
+  enginePage(view, 'runtimes');
   const runtimeFilter = element(view(), (node) => node.props['aria-label'] === '筛选运行时后端');
   assert.equal(elements(runtimeFilter, (node) => node.props.value === endpoint.id).length, 0);
-  field('ninfer-tab-settings').props.onClick();
+  tab(view, 'li-engine-install');
   await flush();
   assert.equal(elements(field('localinfer-setup-backend'), (node) => node.type === 'option' && node.props.value === endpoint.id).length, 0);
   controller.dispose();
@@ -2871,7 +4223,7 @@ test('published inference API sends an explicit HTTPS configuration and shows th
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const field = (id) => element(view(), (node) => node.props.id === id);
-  field('ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => field('localinfer-published-api');
   const button = (name) => element(panel(), (node) => node.props[`data-published-api-${name}`]);
   const change = (name, value) => field('localinfer-published-' + name).props.onChange({ target: { value } });
@@ -2970,7 +4322,7 @@ test('API status polling drops a stale key when a new session reuses the address
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
   const field = (id) => element(view(), (node) => node.props.id === id);
-  field('ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   assert.equal(elements(view(), (node) => node.props.id === 'localinfer-published-api').length, 0);
   api.data.publishedApi = { status: 'stopped' };
   await controller.refresh();
@@ -3002,7 +4354,7 @@ test('published API rotates a key only after confirming the advertised session',
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => element(view(), (node) => node.props.id === 'localinfer-published-api');
   const control = (name) => element(panel(), (node) => node.props[`data-published-api-${name}`]);
   const mutations = () => api.calls.filter((call) => call.path === '/published-api').map((call) => call.body);
@@ -3016,7 +4368,19 @@ test('published API rotates a key only after confirming the advertised session',
   assert.equal(elements(panel(), (node) => node.props['data-published-api-rotate-confirmation']).length, 0);
   assert.deepEqual(mutations(), []);
   control('rotate-key').props.onClick();
-  await control('rotate-confirm').props.onClick();
+  const pending = control('rotate-confirm').props.onClick();
+  const hardware = () => unique(view(), 'id', 'ninfer-tab-hardware');
+  const directories = () => unique(view(), 'id', 'li-settings-directories');
+  assert.equal(hardware().props.disabled, true);
+  assert.equal(directories().props.disabled, true);
+  hardware().props.onClick();
+  assert.match(strings(view()), /留在设置页.*一次性密钥/);
+  assert.equal(element(view(), node => node.props.id === 'ninfer-tab-settings').props['aria-selected'], true);
+  await pending;
+  assert.equal(hardware().props.disabled, true);
+  assert.equal(directories().props.disabled, true);
+  directories().props.onClick();
+  assert.equal(unique(view(), 'id', 'li-settings-api').props['aria-selected'], true);
   assert.equal(strings(control('key')), 'fixture-rotated-key-2');
   control('rotate-key').props.onClick();
   await control('rotate-confirm').props.onClick();
@@ -3030,6 +4394,12 @@ test('published API rotates a key only after confirming the advertised session',
     { action: 'rotate-key', sessionId: 'publication-1' },
     { action: 'rotate-key', sessionId: 'publication-2' },
   ]);
+  control('ack').props.onClick();
+  assert.doesNotMatch(strings(panel()), /fixture-rotated-key/);
+  assert.equal(hardware().props.disabled, false);
+  assert.equal(directories().props.disabled, false);
+  tab(view, 'ninfer-tab-hardware');
+  assert.equal(mutations().length, 2);
   controller.dispose();
 });
 
@@ -3046,7 +4416,7 @@ test('a rotation session conflict refreshes API status and clears the previous r
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => element(view(), (node) => node.props.id === 'localinfer-published-api');
   const control = (name) => element(panel(), (node) => node.props[`data-published-api-${name}`]);
   control('rotate-key').props.onClick();
@@ -3078,7 +4448,7 @@ test('published API certificate inspection works before choosing a model and fol
   api.handlers.set('/published-api', () => reply({ ok: true, certificate: { name, tlsExpiresAt } }));
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), node => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => element(view(), node => node.props.id === 'localinfer-published-api');
   const control = key => element(panel(), node => node.props[`data-published-api-${key}`]);
   const change = (field, value) => element(panel(), node => node.props.id === `localinfer-published-${field}`).props.onChange({ target: { value } });
@@ -3126,7 +4496,7 @@ test('published API certificate reload updates the expiration and retains the on
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => element(view(), (node) => node.props.id === 'localinfer-published-api');
   const control = (name) => element(panel(), (node) => node.props[`data-published-api-${name}`]);
   const mutations = () => api.calls.filter((call) => call.path === '/published-api').map((call) => call.body);
@@ -3164,7 +4534,7 @@ test('published API certificate reload refreshes a conflicting session', async (
   api.handlers.set('/published-api', () => reply({ error: { code: 'PUBLISHED_API_SESSION_CHANGED', message: 'Stale session' } }, 409));
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => element(view(), (node) => node.props.id === 'localinfer-published-api');
   const control = (name) => element(panel(), (node) => node.props[`data-published-api-${name}`]);
   const external = { ...running, sessionId: 'external', tlsExpiresAt: '2032-06-05T09:10:11.000Z' };
@@ -3203,7 +4573,7 @@ test('published API stop refreshes a stale session and waits for a new click', a
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), node => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => element(view(), node => node.props.id === 'localinfer-published-api');
   const stop = () => element(panel(), node => node.props['data-published-api-stop']).props.onClick;
   const priorStop = stop();
@@ -3239,7 +4609,7 @@ test('published API waits for a bounded stop using the current session', async (
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), node => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => element(view(), node => node.props.id === 'localinfer-published-api');
   const waitingStop = () => element(panel(), node => node.props['data-published-api-drain-stop']);
   assert.match(waitingStop().props.title, /10 秒/);
@@ -3269,7 +4639,7 @@ test('published API marks approved models from the reported availability subset'
   });
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  settingsPage(view, 'api');
   const panel = () => element(view(), (node) => node.props.id === 'localinfer-published-api');
   const control = (name) => element(panel(), (node) => node.props[`data-published-api-${name}`]);
   const modelRows = () => elements(panel(), (node) => node.props['data-published-api-model']);
@@ -3424,7 +4794,8 @@ test('first GGUF import opens engine setup and resumes the original draft with t
   assert.equal(action('data-import-engine-setup').props.type, 'button');
   action('data-import-engine-setup').props.onClick();
   await flush();
-  assert.equal(field('ninfer-pane-settings').props.role, 'tabpanel');
+  assert.equal(field('ninfer-pane-engines').props.role, 'tabpanel');
+  assert.equal(field('li-engine-install').props['aria-selected'], true);
   assert.equal(field('localinfer-setup-backend').props.value, 'llamacpp');
   assert.deepEqual(writes('/engine-setup'), []);
   change('localinfer-setup-source', 'archive');
@@ -3563,7 +4934,7 @@ test('offline archive installs review filenames and hashes and reject a stale st
   const field = (name) => element(view(), (node) => node.props.id === 'localinfer-setup-' + name);
   const change = (name, value) => field(name).props.onChange({ target: { value } });
   const plans = () => api.calls.filter((call) => call.path === '/engine-setup' && call.body).map((call) => call.body);
-  element(view(), (node) => node.props.id === 'ninfer-tab-settings').props.onClick();
+  enginePage(view, 'install');
   await flush();
   assert.equal(strings(element(field('source'), (node) => node.props.value === 'archive')), '本机归档');
   change('source', 'archive');
@@ -3654,7 +5025,6 @@ test('link download and workspace settings share the directory and discard stale
   const unwatch = controller.watchModelDownloads();
   t.after(() => { unwatch(); controller.dispose(); });
   const view = () => render(React.createElement(exports.Studio, { controller }));
-  const tab = (name) => element(view(), (node) => node.props.id === 'ninfer-tab-' + name).props.onClick();
   const folder = (context = 'model-download') => element(view(), (node) => node.props['data-managed-directory'] === context);
   const field = () => element(folder(), (node) => node.props.name === 'managedDirectory');
   const edit = (value) => field().props.onChange({ target: { value } });
@@ -3686,7 +5056,7 @@ test('link download and workspace settings share the directory and discard stale
   assert.ok(strings(view()).includes(firstPath + '/weights/snapshots'));
   const staleStart = button('开始下载').props.onClick;
 
-  tab('settings');
+  settingsPage(view, 'directories');
   const settingsField = () => element(folder('workspace-settings'), (node) => node.props.name === 'managedDirectory');
   assert.equal(settingsField().props.value, firstPath);
   settingsField().props.onChange({ target: { value: nextPath } });
@@ -3696,8 +5066,8 @@ test('link download and workspace settings share the directory and discard stale
   assert.equal(await staleStart(), false);
   assert.equal(downloadWrites().length, 1);
 
-  tab('parameters');
-  if (!button('链接下载').props['aria-expanded']) button('链接下载').props.onClick();
+  tab(view, 'ninfer-tab-parameters');
+  assert.equal(button('链接下载').props['aria-expanded'], true);
   assert.equal(field().props.value, nextPath);
   holdPreview = true;
   const review = preview();
@@ -3729,7 +5099,7 @@ test('engine setup requires the managed directory for archives and local compila
   const writes = () => api.calls.filter((call) => call.path === '/engine-setup' && call.body).map((call) => call.body);
   const plan = () => field('localinfer-setup-plan');
   const start = () => field('localinfer-setup-start');
-  field('ninfer-tab-settings').props.onClick();
+  enginePage(view, 'install');
   await flush();
   assert.equal(plan().props.disabled, true);
   change('localinfer-setup-source', 'local');
@@ -3801,4 +5171,1607 @@ test('source fetch and build use the saved directory and ignore a late plan afte
   assert.ok(strings(view()).includes(source.plan.isolationPrefix));
   await control('data-source-start').props.onClick();
   assert.deepEqual(source.writes.map((row) => row.action), ['fetch', 'plan', 'plan', 'start']);
+});
+
+
+function overviewFixture(localStorage) {
+  const loaded = load({ localStorage }), { React, render, exports } = loaded;
+  const GiB = 1024 ** 3, data = localinferFixture(), state = { data }, requests = [];
+  data.studioLive = { features: { peerTelemetry: true } };
+  data.nodes = [
+    { id: 'local', name: '本机', kind: 'local', resource: { physicalNodeId: 'machine-a' } },
+    { id: 'worker', name: 'Worker', kind: 'ssh', host: 'private.example', rpcEndpoint: 'private.example:4000',
+      resource: { physicalNodeId: 'ssh:auto:private.example:22', telemetryId: 'f'.repeat(24) }, health: { status: 'unknown' } },
+    { id: 'alias', kind: 'ssh', resource: { aliasOf: 'worker', telemetryId: 'e'.repeat(24) } },
+    ...[1, 2, 3].map(n => ({ id: 'api-' + n, kind: 'endpoint', resource: { physicalNodeId: 'endpoint:https://service-' + n } })),
+  ];
+  data.models = [
+    { id: 'owned', name: 'Main', status: 'running', pid: 74 },
+    { id: 'loading', status: 'starting', pid: 75 },
+    { id: 'worker-model', status: 'running', nodeId: 'alias', remoteManaged: true },
+    { id: 'rpc', status: 'running', loadedModel: { rpcNodeIds: ['worker', 'alias'], options: { rpc: 'private.example:4000' } } },
+    { id: 'plain-api', status: 'running', nodeId: 'local', connectMode: 'endpoint' },
+    { id: 'external', status: 'running', nodeId: 'local', external: true },
+    { id: 'api-node', status: 'running', nodeId: 'api-2' },
+  ];
+  const sample = { peerIds: [], peers: [], hardware: { cpuUtilization: 0, gpuUtilization: 76, temperature: 43, sampledAt: new Date().toISOString() },
+    occupancy: { pools: [{ id: 'system', kind: 'unified', totalBytes: 128 * GiB, availableBytes: 32 * GiB }],
+      models: [{ id: 'owned', pid: 74, rssBytes: 12 * GiB, gpuAllocationBytes: 23 * GiB, source: 'process-rss-and-driver-view' }] } };
+  const controller = { subscribeTelemetry() {}, getTelemetry: () => sample,
+    setTelemetryPeers(ids) { requests.push(json(ids)); sample.peerIds = json(ids); return true; },
+    refreshTelemetry() { requests.push('refresh'); return true; } };
+  const header = (compact = false) => render(React.createElement(exports.GlobalResources, { controller, state, compact, openHardware: () => requests.push('hardware') }));
+  const hardware = () => render(React.createElement(exports.HardwareResources, { controller, state, openNodes: () => requests.push('nodes') }));
+  const mode = (value, compact) => element(header(compact), n => n.props['data-resource-mode']).props.onChange({ target: { value } });
+  const host = id => element(header(), n => n.props['data-resource-host'] === id);
+  return { ...loaded, data, sample, state, requests, controller, header, hardware, mode, host };
+}
+
+test('global resources count mapped running models once per physical host, not API registrations or launching processes', () => {
+  const { data, header, host, sample, requests } = overviewFixture();
+  const rings = tree => elements(tree, n => n.props['data-resource-ring'] === 'observed').map(strings);
+  assert.deepEqual(rings(header()), ['75%', '—']);
+  assert.deepEqual(elements(header(), n => n.props['data-resource-host']).map(n => n.props['data-resource-host']), ['local', 'worker']);
+  assert.deepEqual(elements(header(), n => 'data-resource-running' in n.props).map(n => n.props['data-resource-running']), [2, 2]);
+  assert.match(strings(host('local')), /已用\s+96 GiB\s+可用\s+32 GiB.*GPU\s+76%.*CPU\s+0%.*43°C/);
+  assert.match(strings(host('worker')), /未核验.*GPU\s+—.*CPU\s+—/);
+  data.models.push({ id: 'explicit', status: 'serving', connectMode: 'endpoint', nodeIds: ['worker', 'alias'] });
+  assert.equal(element(host('worker'), n => 'data-resource-running' in n.props).props['data-resource-running'], 3);
+  sample.occupancy.pools[0].availableBytes = 128 * 1024 ** 3;
+  sample.hardware.gpuUtilization = 0; sample.hardware.cpuUtilization = null;
+  assert.deepEqual(rings(header()), ['0%', '—']);
+  assert.match(strings(header(true)), /本机.*内存\s+0%.*GPU\s+0%/);
+  assert.ok(!/NaN|Infinity|undefined/.test(strings(header())));
+  assert.deepEqual(requests, []);
+});
+
+test('global resources keep scroll compaction temporary and persist only presentation mode and pinned registration IDs', () => {
+  const storage = new Map(), localStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  const first = overviewFixture(localStorage), { header, hardware, mode, data, requests } = first;
+  data.nodes.push({ id: 'worker-two', kind: 'ssh', resource: { physicalNodeId: 'machine-c' } }, { id: 'fourth', kind: 'ssh' });
+  assert.equal(header(true).props['data-mode'], 'compact'); assert.equal(header().props['data-mode'], 'full');
+  assert.equal(storage.size, 0);
+  const pin = id => element(hardware(), n => n.props['data-resource-pin'] === id);
+  pin('worker-two').props.onChange({ target: { checked: true } });
+  assert.equal(elements(header(), n => n.props['data-resource-host']).length, 3);
+  assert.equal(pin('fourth').props.disabled, true);
+  pin('worker').props.onChange({ target: { checked: false } });
+  mode('compact'); assert.equal(header().props['data-mode'], 'compact');
+  mode('collapsed'); assert.equal(header(true).props['data-mode'], 'collapsed');
+  assert.equal(elements(header(), n => n.props['data-resource-ring']).length, 0);
+  assert.deepEqual(JSON.parse(storage.get('dsh-localinfer:resource-overview:v1')), { mode: 'collapsed', hostIds: ['worker-two'] });
+  const restored = overviewFixture(localStorage); restored.data.nodes = data.nodes;
+  assert.equal(restored.header().props['data-mode'], 'collapsed');
+  restored.mode('full');
+  assert.deepEqual(elements(restored.header(), n => n.props['data-resource-host']).map(n => n.props['data-resource-host']), ['local', 'worker-two']);
+  assert.deepEqual(requests, []); assert.deepEqual(restored.requests, []);
+  const denied = overviewFixture({ getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } });
+  denied.mode('collapsed'); assert.equal(denied.header().props['data-mode'], 'collapsed');
+  assert.equal(overviewFixture({ getItem: () => '{bad-json' }).header().props['data-mode'], 'full');
+});
+
+test('global resources never opt into SSH implicitly and distinguish unverified, sampling, offline and stale snapshots', () => {
+  const { data, header, hardware, host, sample, requests } = overviewFixture();
+  const switches = () => elements(hardware(), n => n.props['data-telemetry-peer']);
+  data.studioLive.features.peerTelemetry = false;
+  assert.equal(switches().length, 0);
+  data.studioLive.features.peerTelemetry = true;
+  assert.deepEqual(switches().map(n => n.props['data-telemetry-peer']), ['worker']);
+  element(header(), n => n.props['data-open-hardware']).props.onClick();
+  element(hardware(), n => n.props['data-open-nodes']).props.onClick();
+  assert.deepEqual(requests, ['hardware', 'nodes']);
+  switches()[0].props.onChange({ target: { checked: true } });
+  assert.match(strings(host('worker')), /采样中/);
+  const peer = { nodeId: 'worker', telemetryId: 'f'.repeat(24), physicalNodeId: 'machine-b', hardware: null, sampling: false, offline: true };
+  sample.peers = [peer];
+  assert.match(strings(host('worker')), /离线/);
+  peer.offline = false; peer.error = 'unavailable';
+  assert.match(strings(host('worker')), /采样失败/);
+  peer.error = null; peer.hardware = { memoryTotalBytes: 64 * 1024 ** 3, memoryAvailableBytes: 48 * 1024 ** 3,
+    memoryKind: 'unified', cpuUtilization: 5, gpuUtilization: 0, temperature: 61, sampledAt: '2020-01-01T10:30:44Z' };
+  assert.match(strings(host('worker')), /25%.*旧快照.*已用\s+16 GiB.*GPU\s+0%.*CPU\s+5%.*61°C/);
+  assert.doesNotMatch(JSON.stringify([header(), hardware()]), /private\.example|f{24}/);
+  peer.telemetryId = '0'.repeat(24);
+  assert.doesNotMatch(strings(host('worker')), /25%|61°C/, 'an earlier connection must not supply new host metrics');
+  peer.telemetryId = 'f'.repeat(24);
+  peer.physicalNodeId = 'machine-a';
+  assert.equal(elements(header(), n => n.props['data-resource-host']).length, 1);
+  switches()[0].props.onChange({ target: { checked: false } });
+  assert.deepEqual(requests, ['hardware', 'nodes', ['worker'], []]);
+  assert.match(strings(host('worker')), /未核验/);
+});
+
+test('hardware resources reuse the native hardware disclosure without rings, separate VRAM and lazily attribute process samples', () => {
+  const { hardware, sample } = overviewFixture(), GiB = 1024 ** 3;
+  sample.occupancy.pools.push({ id: 'gpu', name: 'Dedicated GPU', kind: 'gpu', totalBytes: 24 * GiB, usedBytes: 7 * GiB, availableBytes: 17 * GiB });
+  const pools = () => elements(hardware(), n => 'data-vram-pool' in n.props);
+  assert.equal(pools().length, 0, 'no duplicate shared GPU pool');
+  sample.occupancy.pools[0].kind = 'system';
+  assert.match(strings(pools()[0]), /Dedicated GPU.*7 GiB.*17 GiB.*24 GiB/);
+  assert.match(strings(hardware()), /Fixture CPU/);
+  assert.equal(elements(hardware(), n => n.props['data-resource-ring']).length, 0);
+  const details = id => element(hardware(), n => n.props['data-process-attribution'] === id);
+  assert.doesNotMatch(strings(details('local')), /12 GiB|23 GiB/);
+  details('local').props.onToggle({ currentTarget: { open: true } });
+  assert.match(strings(details('local')), /Main.*PID 74.*12 GiB.*23 GiB.*可能重叠/);
+  details('worker').props.onToggle({ currentTarget: { open: true } });
+  assert.doesNotMatch(strings(details('worker')), /PID 74|12 GiB|23 GiB/);
+  sample.occupancy.models[0].pid = 123;
+  assert.doesNotMatch(strings(details('local')), /12 GiB|23 GiB/);
+});
+
+test('global resources and hardware details translate without resetting their controls', async t => {
+  const { exports, hardware, header, mode } = overviewFixture(), api = backend();
+  const en = JSON.parse(await readFile(new URL('../lib/locale-en.json', import.meta.url), 'utf8'));
+  api.handlers.set('/locale/en', () => reply(en));
+  const controller = exports.createController(api.runtime); t.after(() => controller.dispose());
+  mode('compact'); await controller.setLanguage('en');
+  assert.equal(header().props['data-mode'], 'compact');
+  assert.match(strings(header()), /Local.*Worker.*Unverified/);
+  assert.match(strings(hardware()), /Hardware resources.*Manage nodes.*Auto-sample over SSH/);
+  assert.doesNotMatch(strings([header(), hardware()]), /\p{Script=Han}/u);
+});
+
+test('global resources respect navigation locks, incomplete hardware and explicit refresh failure', async () => {
+  const { React, render, exports, controller, hardware, state } = overviewFixture();
+  const props = { controller, state, disabled: true, openHardware: () => assert.fail('navigation locked'), openNodes: () => assert.fail('navigation locked') };
+  for (const [component, selector] of [[exports.GlobalResources, 'data-open-hardware'], [exports.HardwareResources, 'data-open-nodes']]) {
+    const action = element(render(React.createElement(component, props)), n => n.props[selector]);
+    assert.equal(action.props.disabled, true); action.props.onClick();
+  }
+  controller.refreshTelemetry = async () => false;
+  await element(hardware(), n => n.type === 'button' && strings(n) === '刷新采样').props.onClick();
+  assert.match(strings(element(hardware(), n => n.props.role === 'alert')), /采样失败/);
+  controller.getTelemetry = () => null;
+  const loading = render(React.createElement(exports.GlobalResources, { controller, state: { data: null, loading: true } }));
+  assert.match(strings(loading), /采样中/);
+  assert.doesNotMatch(strings(loading), /\d+%|NaN|Infinity|undefined/);
+});
+
+
+test('library home shows each visible model once and opens the exact card without selecting or launching during filtering', async t => {
+  const data = localinferFixture(), opened = [];
+  data.settings.pinnedModelIds = ['draft/2', 'qwen', 'qwen', 'distributed', 'vllm-profile'];
+  data.settings.hiddenBackends = ['vllm'];
+  data.models.push({ ...data.models[0], id: 'distributed', deploymentId: 'pair' });
+  data.nodes = [{ id: 'remote', name: 'Worker A', kind: 'ssh', host: 'fd42::1' }];
+  Object.assign(data.models.find(m => m.id === 'sglang-profile'), { nodeId: 'remote', status: 'running' });
+  Object.assign(data.models.find(m => m.id === 'llamacpp-profile'), { status: 'error' });
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const selected = controller.getSnapshot().selectedId;
+  const view = () => render(React.createElement(exports.ModelPicker, { controller, state: controller.getSnapshot(), openModel: (...args) => opened.push(args) }));
+  const ids = tree => elements(tree, n => n.props['data-model-id']).map(n => n.props['data-model-id']);
+  const by = (key, value) => element(view(), n => n.props[key] === value);
+  const filter = (field, value) => by('data-model-filter', field).props.onChange({ target: { value } });
+  assert.deepEqual(ids(by('id', 'localinfer-pinned-grid')), ['draft/2', 'qwen']);
+  assert.deepEqual(ids(by('id', 'localinfer-catalog-grid')), ['llamacpp-profile', 'sglang-profile']);
+  assert.equal(by('data-model-category', 'all').props['aria-selected'], true);
+  assert.equal(strings(by('data-model-category', 'all')), '全部 2');
+  assert.equal(strings(by('data-model-category', 'ninfer')), 'Ninfer 0');
+  assert.equal(elements(view(), n => n.props['data-model-category'] === 'vllm').length, 0);
+  for (const card of elements(view(), n => n.props['data-model-id'])) {
+    assert.deepEqual(elements(card, n => n.props['data-model-open']).map(n=>n.props['data-model-open']), ['parameters','logs']);
+    assert.ok(element(card, n => n.props['data-model-quick-action']));
+    assert.equal(unique(card, 'data-card-more', card.props['data-model-id']).props['aria-expanded'],false);
+    assert.equal(elements(card,n=>n.props['data-preset-switch']&&n.props.disabled).length,0);
+    assert.equal(elements(card, n => n.type === 'button')[0].props.className, 'ninfer-model-select');
+  }
+  assert.match(strings(by('data-model-id', 'sglang-profile')), /sglang model.*SGLang.*Worker A · fd42::1.*运行中/);
+  by('id', 'localinfer-card-pinned-draft%2F2').props.onClick();
+  element(by('data-model-id', 'sglang-profile'), n => n.props['data-model-open'] === 'logs').props.onClick();
+  by('data-model-category', 'ninfer').props.onClick();
+  assert.deepEqual(ids(by('id', 'localinfer-pinned-grid')), ['draft/2', 'qwen']);
+  assert.deepEqual(ids(by('id', 'li-catalog-pane-ninfer')), []);
+  assert.match(strings(by('id', 'li-catalog-pane-ninfer')), /均已置顶/);
+  element(by('data-model-id', 'qwen'), n => n.props['data-model-open'] === 'parameters').props.onClick();
+  assert.deepEqual(opened, [['draft/2', 'parameters', 'pinned'], ['sglang-profile', 'logs', 'catalog'], ['qwen', 'parameters', 'pinned']]);
+  by('data-model-category', 'all').props.onClick(); filter('status', 'running');
+  assert.deepEqual(ids(view()), ['sglang-profile']);
+  filter('status', 'error');
+  assert.deepEqual(ids(view()).sort(), ['draft/2', 'llamacpp-profile']);
+  filter('node', 'remote');
+  assert.match(strings(view()), /没有匹配的模型/);
+  element(view(), n => n.type === 'button' && strings(n) === '清除筛选').props.onClick();
+  assert.equal(ids(view()).length, 4);
+  assert.equal(controller.getSnapshot().selectedId, selected);
+  assert.equal(api.calls.some(c => c.method === 'POST'), false);
+});
+
+test('library home remembers safe filters, scroll and collapsed pins across remounts without leaking endpoint or download credentials', async t => {
+  const data = catalogFixture(), viewMemory = { current: {} };
+  data.settings.pinnedModelIds = ['gguf-0'];
+  data.nodes = [{ id: 'api', kind: 'endpoint', name: 'Service', baseURL: 'https://user:private-pass@service.test/secret?token=private-token' }];
+  Object.assign(data.models[0], { nodeId: 'api', connectMode: 'endpoint', baseUrl: 'https://service.test/private-path?key=private-key' });
+  for (const model of data.models.filter(m => m.engineType === 'llamacpp')) {
+    Object.assign(model, { nodeId: 'api', status: 'running', totalBytes: 1000 + Number(model.id.slice(5)) });
+  }
+  const { controller, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  controller.editModelDownload({ url: 'https://service.test/private-download' });
+  let mount = 'first';
+  const view = () => render(React.createElement(exports.ModelPicker, { controller, state: controller.getSnapshot(), viewMemory }), mount);
+  const by = (key, value) => element(view(), n => n.props[key] === value);
+  const change = (control, value) => control.props.onChange({ target: { value } });
+  assert.doesNotMatch(JSON.stringify(view()), /private-(pass|key|path|token|download)/);
+  by('aria-controls', 'localinfer-pinned-grid').props.onClick();
+  assert.equal(by('id', 'localinfer-pinned-grid').props.hidden, true);
+  by('data-model-category', 'llamacpp').props.onClick();
+  for (const [k, value] of Object.entries({ node: 'api', status: 'running', sort: 'size' })) change(by('data-model-filter', k), value);
+  change(by('aria-label', '搜索模型库'), 'GGUF');
+  by('id', 'localinfer-catalog-grid').props.onScroll({ currentTarget: { scrollTop: 192 } });
+  mount = 'second';
+  assert.equal(by('aria-label', '搜索模型库').props.value, 'GGUF');
+  assert.equal(by('data-model-category', 'llamacpp').props['aria-selected'], true);
+  assert.equal(by('data-model-filter', 'node').props.value, 'api');
+  assert.equal(by('data-model-filter', 'status').props.value, 'running');
+  assert.equal(by('data-model-filter', 'sort').props.value, 'size');
+  const grid = by('id', 'localinfer-catalog-grid'), scroll = { scrollTop: 0 };
+  grid.props.ref(scroll);
+  assert.equal(scroll.scrollTop, 192);
+  const ids = elements(grid, n => n.props['data-model-id']).map(n => n.props['data-model-id']);
+  assert.equal(ids[0], 'gguf-41'); assert.equal(ids.at(-1), 'gguf-1');
+  assert.equal(ids.length,41); assert.equal(ids.includes('gguf-0'), false);
+  assert.equal(by('id', 'localinfer-pinned-grid').props.hidden, false);
+  assert.ok(unique(by('id','localinfer-pinned-grid'),'data-model-id','gguf-0'));
+  element(view(), n => n.type === 'button' && strings(n) === '清除筛选').props.onClick();
+  assert.equal(by('aria-controls', 'localinfer-pinned-grid').props['aria-expanded'], false);
+  change(by('aria-label', '搜索模型库'), 'Bearer private-search');
+  mount = 'third';
+  assert.equal(by('aria-label', '搜索模型库').props.value, '');
+  assert.doesNotMatch(JSON.stringify(viewMemory.current), /private-|service\.test|gguf-0/);
+});
+
+test('backend pages keep the whole shelf, order, scroll, pin actions and detail origin independent of the active backend', async t => {
+  const data = localinferFixture();
+  data.settings.pinnedModelIds = ['sglang-profile', 'qwen'];
+  const {controller, api, exports, React, render}=setup(data);
+  t.after(()=>controller.dispose()); await controller.refresh();
+  const view=()=>render(React.createElement(exports.Studio, {controller}));
+  const by=(key, value)=>unique(view(),key,value);
+  const ids=tree=>elements(tree,n=>n.props['data-model-id']).map(n=>n.props['data-model-id']);
+  const pins=()=>by('id','localinfer-pinned-grid');
+  const shelf={scrollTop:0}; pins().props.ref(shelf); shelf.scrollTop=113; pins().props.onScroll({currentTarget:shelf});
+  const first=view(), order=flatten(first);
+  assert(order.indexOf(unique(first,'id','localinfer-pinned-grid')) < order.indexOf(unique(first,'aria-label','模型后端分类')));
+  for (const [page,expected] of [['llamacpp',['llamacpp-profile']],['ninfer',['draft/2']],['sglang',[]],['basalt',[]],['all',['draft/2','llamacpp-profile','vllm-profile']]]) {
+    tab(view,'li-catalog-'+page);
+    assert.deepEqual(ids(pins()),['sglang-profile','qwen']);
+    assert.equal(shelf.scrollTop,113);
+    assert.deepEqual(ids(by('id','li-catalog-pane-'+page)).sort(),expected);
+    assert.equal(ids(view()).length,expected.length+2);
+    assert.ok(strings(by('data-model-category',page)).endsWith(' '+expected.length));
+  }
+  tab(view,'li-catalog-llamacpp');
+  by('id','localinfer-card-pinned-qwen').props.onClick();
+  assert.equal(controller.getSnapshot().view.origin,'pinned');
+  backToLibrary(view);
+  assert.equal(by('data-model-category','llamacpp').props['aria-selected'],true);
+  assert.deepEqual(ids(pins()),['sglang-profile','qwen']);
+  assert(!api.calls.some(row=>row.method==='POST'));
+  await by('aria-label','置顶 llamacpp model').props.onClick();
+  assert.deepEqual(ids(pins()),['sglang-profile','qwen','llamacpp-profile']);
+  assert.match(strings(by('id','li-catalog-pane-llamacpp')),/均已置顶/);
+  assert.equal(strings(by('data-model-category','all')),'全部 2');
+  await by('aria-label','取消置顶 Qwen3 30B').props.onClick();
+  assert.equal(ids(view()).includes('qwen'),false,'unpinned model belongs only to its own backend and All');
+  tab(view,'li-catalog-ninfer');
+  assert.deepEqual(ids(by('id','localinfer-catalog-grid')).sort(),['draft/2','qwen']);
+  assert.deepEqual(ids(pins()),['sglang-profile','llamacpp-profile']);
+  assert.deepEqual(api.calls.filter(row=>row.method==='POST').map(row=>row.path),['/settings','/settings']);
+});
+
+test('custom backend tabs persist locally, keep All accessible and never hide models, engines or pins', async t => {
+  const data=localinferFixture();data.settings.hiddenBackends=['avalon'];data.settings.pinnedModelIds=['qwen'];
+  const storage=new Map(), api=backend(data);
+  function mount(localStorage={getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)}) {
+    const {React,render,exports}=load({localStorage});
+    const controller=exports.createController(api.runtime);t.after(()=>controller.dispose());
+    const view=()=>render(React.createElement(exports.Studio,{controller}));
+    const by=(attr,key)=>unique(view(),attr,key);
+    const tabs=()=>elements(view(),n=>n.props['data-model-category']).map(n=>n.props['data-model-category']);
+    const change=(id,checked)=>by('data-catalog-tab-choice',id).props.onChange({target:{checked}});
+    return {view,by,tabs,change,controller};
+  }
+  const {view,by,tabs,change,controller}=mount();await controller.refresh();
+  const initial=tabs();assert(initial.includes('all')&&!initial.includes('avalon'));
+  tab(view,'li-catalog-llamacpp');by('data-catalog-pages','customize').props.onClick();
+  assert.equal(elements(view(),n=>['all','avalon'].includes(n.props['data-catalog-tab-choice'])).length,0);
+  assert.match(strings(by('id','localinfer-tab-choices')), /已在引擎管理中隐藏：Avalon/);
+  change('ninfer',false);assert.equal(by('data-model-category','llamacpp').props['aria-selected'],true);
+  change('llamacpp',false);assert.equal(by('data-model-category','all').props['aria-selected'],true);
+  assert(!tabs().includes('ninfer')&&!tabs().includes('llamacpp'));
+  assert.ok(unique(by('id','localinfer-pinned-grid'),'data-model-id','qwen'));
+  assert.ok(unique(by('id','localinfer-catalog-grid'),'data-model-id','llamacpp-profile'));
+  assert.ok(unique(by('id','localinfer-catalog-grid'),'data-model-id','draft/2'));
+  assert.deepEqual(JSON.parse(storage.get('dsh-localinfer:catalog-hidden-tabs:v1')).sort(), ['llamacpp','ninfer']);
+  assert.deepEqual(api.data.settings.hiddenBackends,['avalon']);
+  assert.equal(controller.getSnapshot().selectedId,'qwen');
+  const restored=mount();await restored.controller.refresh();assert.deepEqual(restored.tabs(),tabs());
+  api.data.settings.hiddenBackends.push('ninfer');await controller.refresh(true);
+  change('basalt', false);change('basalt', true);
+  api.data.settings.hiddenBackends=['avalon'];await controller.refresh(true);
+  assert(!tabs().includes('ninfer'), 'changing another tab must not forget a currently hidden engine');
+  for (const id of tabs().slice(1)) change(id,false);
+  assert.deepEqual(tabs(),['all']);assert.equal(elements(view(),n=>n.props['data-model-id']).length,5);
+  element(view(),n=>n.type==='button'&&strings(n)==='全部显示').props.onClick();
+  assert.deepEqual(tabs(),initial);
+  const showAll=element(view(),n=>n.type==='button'&&strings(n)==='全部显示');
+  assert.equal(showAll.props['aria-disabled'],true);assert(!showAll.props.disabled);
+  let returned=false;by('data-catalog-pages','customize').props.ref.current={focus(){returned=true;}};
+  by('className','li-catalog-categories').props.onKeyDown({key:'Escape',preventDefault(){}});
+  assert.equal(returned,true);assert.equal(by('data-catalog-pages','customize').props['aria-expanded'],false);
+  const unavailable=mount({getItem:()=>'{invalid',setItem:()=>{throw Error('private');}});
+  await unavailable.controller.refresh();assert.deepEqual(unavailable.tabs(),initial);
+  unavailable.by('data-catalog-pages','customize').props.onClick();unavailable.change('ninfer',false);
+  assert.match(strings(unavailable.view()),/仅在当前工作区生效/);assert(!unavailable.tabs().includes('ninfer'));
+  assert(!api.calls.some(row=>row.method==='POST'));
+});
+
+test('backend tab keyboard navigation respects visible pages and preserves shared search filters',async t=>{
+  const data=localinferFixture();data.settings.pinnedModelIds=['qwen'];data.settings.hiddenBackends=['radiance','avalon','sglang','vllm'];
+  const {controller,api,React,render,exports}=setup(data);t.after(()=>controller.dispose());await controller.refresh();
+  const view=()=>render(React.createElement(exports.Studio,{controller}));
+  const pages=()=>elements(view(),n=>n.props['data-model-category']);
+  unique(view(),'aria-controls','localinfer-pinned-grid').props.onClick();
+  tab(view,'li-catalog-llamacpp');
+  assert.equal(unique(view(),'id','localinfer-pinned-grid').props.hidden,true);
+  unique(view(),'aria-label','搜索模型库').props.onChange({target:{value:'qwen'}});
+  assert.equal(unique(view(),'id','localinfer-pinned-grid').props.hidden,false);
+  assert.match(strings(unique(view(),'id','li-catalog-pane-llamacpp')),/上方置顶区/);
+  tab(view,'li-catalog-all');
+  for (const [key,backend] of [['ArrowLeft','basalt'],['ArrowRight','all'],['End','basalt'],['Home','all'],['ArrowRight','ninfer']]) {
+    let focused='';
+    const current=pages().filter(n=>n.props.tabIndex===0);assert.equal(current.length,1);
+    current[0].props.onKeyDown({key,preventDefault(){},currentTarget:{parentElement:{children:pages().map(btn=>({focus(){focused=btn.props['data-model-category'];}}))}}});
+    assert.equal(focused,backend);assert.equal(unique(view(),'data-model-category',backend).props['aria-selected'],true);
+    assert.equal(unique(view(),'aria-label','搜索模型库').props.value,'qwen');
+    assert.ok(unique(view(),'id','localinfer-card-pinned-qwen'));
+  }
+  element(view(),n=>n.type==='button'&&strings(n)==='清除筛选').props.onClick();
+  assert.equal(unique(view(),'data-model-category','ninfer').props['aria-selected'],true);
+  assert.equal(strings(unique(view(),'data-model-category','ninfer')),'Ninfer 1');
+  assert.equal(unique(view(),'id','localinfer-pinned-grid').props.hidden,true);
+  assert(!api.calls.some(row=>row.method==='POST'));
+});
+
+test('library home routes file profiles, detected imports, directory previews, archived versions and downloads independently', async t => {
+  const data = catalogFixture(), viewMemory = { current: {} }, visits = [];
+  data.archivedModels = [{ id: 'old', archivedAt: '2026-12-01T00:00:00Z', name: 'Old model' }];
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  let section = 'models', importRequest = null;
+  const view = () => render(React.createElement(exports.ModelPicker, { controller, state: controller.getSnapshot(), viewMemory, section,
+    openSection: value => { section = value; }, openModel: (...route) => visits.push(route), openSettings: value => visits.push([value]),
+    importRequest, requestImport: request => { importRequest = request; } }));
+  const by = (key, value) => element(view(), n => n.props[key] === value);
+  const go = next => by('data-library-open', next).props.onClick();
+  go('files');
+  assert.equal(view().props['data-library-section'], 'files');
+  by('aria-label', '筛选模型库文件类型').props.onChange({ target: { value: 'main' } });
+  by('id', 'localinfer-card-catalog-gguf-0').props.onClick({ preventDefault() {}, stopPropagation() {} });
+  element(view(), n => n.type === 'button' && strings(n) === '设置与扫描').props.onClick();
+  assert.deepEqual(visits, [['gguf-0', 'parameters', 'catalog'], ['directories']]);
+  by('data-bind-model-entry', 'entry-1').props.onClick();
+  assert.equal(section, 'models');
+  assert.equal(by('name', 'importModelPath').props.value, '/ggufs/model-1.gguf');
+  by('aria-label', '关闭模型导入').props.onClick();
+  go('archived');
+  assert.equal(by('data-archived-models', true).props.open, true);
+  assert.match(strings(view()), /Old model/);
+  go('files');
+  assert.equal(by('aria-label', '筛选模型库文件类型').props.value, 'main');
+  go('downloads');
+  assert.equal(viewMemory.current.downloadOpen, true);
+  assert.ok(by('id', 'localinfer-model-download'));
+  go('models');
+  assert.equal(viewMemory.current.downloadOpen, false);
+  assert.doesNotMatch(JSON.stringify(viewMemory.current), /model-1\.gguf|Old model|archivedAt/);
+  assert.equal(api.calls.some(c => c.method === 'POST'), false);
+});
+
+test('available local files outside the plan activate only the exact clicked model at its confirmed revision',async t=>{
+  for(const mode of ['auto','manual','preset']) {
+    const {api,controller,loaded}=liveClient(t), id='qwen';
+    const preset={name:'Work',updatedAt:'2026-12-18T00:00:00Z'};
+    const choice=mode==='preset'?{mode,...preset}:{mode};
+    Object.assign(api.data.models[0],{enabled:false,launchAuto:true,launchPreference:{identity:'local-A',last:choice},launchPresets:[preset]});
+    api.data.models[1].enabled=false;
+    api.data.settings.pinnedModelIds=mode==='auto'?[id]:[];
+    const requestBody=[];
+    api.handlers.set('/configure',body=>{
+      requestBody.push(body);Object.assign(api.data.models[0],body.patch);
+      return reply({ok:true,revision:++api.data.revision});
+    });
+    api.handlers.set('/operations',body=>{
+      requestBody.push(body);return reply({job:{...body,jobId:'job-'+mode,label:'queued',status:'queued'}},202);
+    });
+    await controller.refresh();
+    const tree=()=>loaded.render(loaded.React.createElement(loaded.exports.Studio,{controller}));
+    const card=()=>unique(tree(),'data-model-id',id);
+    const run=()=>unique(card(),'data-model-quick-action','start');
+    assert.doesNotMatch(strings(card()),/已停用|请先勾选|请打开模型|预览自动参数|本机|纳入计划/);
+    assert.equal(strings(run()),'启用并启动');assert.equal(run().props.disabled,false);
+    assert.equal(await controller.startModel(id),false,'a call not carrying explicit activation cannot enable the profile');
+    assert.equal(unique(unique(tree(),'data-model-id','draft/2'),'data-model-quick-action','start').props.disabled,true);
+    const stale=run();api.data.revision++;await controller.refresh();
+    assert.equal(await stale.props.onClick(),false);assert.deepEqual(requestBody,[]);
+    if(mode==='manual'){
+      controller.edit(id,{port:'8'});assert.equal(await run().props.onClick(),false);
+      assert.deepEqual(requestBody,[]);controller.edit(id,{port:'8089'});
+      assert.equal(strings(run()),'保存、启用并启动');
+    }
+    if(mode==='preset'){
+      controller.edit(id,{port:'8089'});assert.equal(await run().props.onClick(),false);assert.deepEqual(requestBody,[]);
+      controller.cancelPresetReview();assert.equal(await run().props.onClick(),false);assert.deepEqual(requestBody,[]);
+      assert.equal(await unique(card(),'data-preset-start-confirm',id).props.onClick(),true);
+    } else assert.equal(await run().props.onClick(),true);
+    assert.equal(requestBody.length,2);const [save,launch]=requestBody;
+    assert.equal(save.expectedRevision,8);assert.equal(save.id,id);assert.equal(save.patch.enabled,true);
+    assert.deepEqual(save.localLaunch,choice);
+    if(mode==='manual')assert.equal(save.patch.port,8089);else assert.deepEqual(save.patch,{enabled:true});
+    assert.equal(launch.id,id);assert.equal(launch.expectedRevision,9);assert.equal(launch.operation,mode==='manual'?'start':'start-'+mode);
+    assert.deepEqual(launch.params,mode==='preset'?preset:{});
+    assert.equal(api.data.models[1].enabled,false);assert.equal(controller.getSnapshot().data.models[0].status,'stopped');
+    assert.equal(controller.getSnapshot().drafts[id].base.enabled,true);
+  }
+});
+
+test('library home makes a blocked automatic preview recheck-only and rejects stale quick actions', async t => {
+  const data = localinferFixture(), id = 'llamacpp-profile';
+  const preset = { name: 'Safe', updatedAt: '2026-12-18T01:02:03.000Z' };
+  Object.assign(data.models.find(m => m.id === id), { launchAuto: true, launchPresets: [preset], launchPreference: { identity: 'profile' } });
+  const { controller, api, React, render, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const actions = [];
+  api.handlers.set('/launch', body => {
+    actions.push(body.action);
+    return reply({ id, mode: 'auto', values: {}, blocked: actions.length === 1 ? 'memory' : false });
+  });
+  const card = () => element(render(React.createElement(exports.ModelPicker, { controller, state: controller.getSnapshot() })), n => n.props['data-model-id'] === id);
+  const quick = action => element(card(), n => n.props['data-model-quick-action'] === action);
+  const before = quick('start');
+  assert.equal(before.props.disabled, false);
+  await controller.previewAutomatic(id, false);
+  assert.equal(await before.props.onClick(), false);
+  const retry = quick('recheck');
+  assert.equal(strings(retry), '重新预检');
+  assert.equal(await retry.props.onClick(), true);
+  assert.equal(await retry.props.onClick(), false);
+  const firstChoice = quick('start');
+  await element(card(), n => n.props['data-preset-switch'] === id).props.onChange({ target: { value: 'preset:Safe' } });
+  assert.equal(await firstChoice.props.onClick(), false);
+  const chosen = quick('start');
+  api.data.models.find(m => m.id === id).launchPresets[0].updatedAt = '2026-12-19T02:03:04.000Z';
+  await controller.refresh(true);
+  assert.equal(quick('start').props.disabled, true);
+  assert.equal(await chosen.props.onClick(), false);
+  assert.deepEqual(actions, ['preview-auto', 'preview-auto']);
+  assert.equal(api.calls.some(c => ['/start', '/stop', '/configure'].includes(c.path)), false);
+});
+
+
+test('engine sections carry the import return path and focus the selected setup and source jobs without submitting', async t => {
+  const { controller, api, exports, React, render } = setup(localinferFixture());
+  t.after(() => controller.dispose());
+  const source = attachSourceBuilds(api);
+  source.jobs.push({ id: 'first', type: 'fetch', backendId: 'ninfer', status: 'queued' },
+    { id: 'fixture-plan', type: 'build', backendId: 'ninfer', status: 'succeeded', sourcePath: '/verified/ninfer', runtimeImport: { path: '/result/engine' } });
+  const jobs = [{ id: 'queued', backendId: 'llamacpp', status: 'queued' },
+    { id: 'recover', backendId: 'llamacpp', status: 'succeeded', runtimeImport: { path: '/recover/llama-server' }, registration: { status: 'error', message: 'Registration failed' } }];
+  api.handlers.set('/engine-setup', body => {
+    if (!body) return reply({ catalog: { backends: [{ id: 'llamacpp', options: [] }] }, jobs });
+    assert.deepEqual(body, { action: 'register-runtime', id: 'recover' });
+    jobs[1].registration = { status: 'ready', runtimeId: 'recovered' };
+    return reply({ job: jobs[1] });
+  });
+  await controller.refresh(); await controller.refreshEngineSetup(); await controller.refreshSources();
+  controller.selectSetupJob('recover'); controller.selectSourceJob('fixture-plan'); await flush();
+  controller.edit('qwen', { port: '12345' });
+  let section = 'runtimes', resumes = 0, hardware = 0, focusId;
+  const view = () => render(React.createElement(exports.EnginesView, {
+    controller, state: controller.getSnapshot(), section, focusId, openSection(id, target) { section = id; focusId = target; },
+    resumeModelImport() { resumes++; }, openHardware() { hardware++; },
+  }));
+  const byId = id => element(view(), node => node.props.id === id);
+  const action = attr => element(view(), node => node.props[attr]);
+  const writes = () => api.calls.filter(call => call.method === 'POST');
+  for (const id of ['runtimes', 'install', 'build', 'jobs']) {
+    byId('li-engine-' + id).props.onClick();
+    assert.equal(byId('li-engine-pane-' + id).props.role, 'tabpanel');
+    assert.equal(elements(view(), node => node.props.className === 'ninfer-runtimes').length, Number(id === 'runtimes'));
+    assert.equal(elements(view(), node => node.props.id === 'localinfer-engine-setup').length, Number(id === 'install'));
+    assert.equal(elements(view(), node => node.props['data-source-job']).length, id === 'jobs' ? 2 : 0);
+    assert.equal(elements(view(), node => node.props['data-resume-model-import']).length, 1);
+    if (id === 'build') {
+      assert.doesNotMatch(strings(view()), /Fixture CPU/);
+      action('data-engine-hardware').props.onClick();
+    }
+  }
+  assert.equal(hardware, 1);
+  assert.equal(element(view(), node => node.props['data-source-job'] === 'fixture-plan').props['aria-pressed'], true);
+  assert.equal(element(view(), node => node.props['data-setup-job'] === 'recover').props['aria-pressed'], true);
+  assert.match(strings(view()), /Registration failed.*\/recover\/llama-server.*\/result\/engine.*literal build log/s);
+  assert.equal(action('data-source-register').props.disabled, false);
+  assert.equal(writes().length, 0);
+  await action('data-setup-register').props.onClick();
+  assert.match(strings(view()), /运行时已登记.*recovered/);
+  action('data-source-use-path').props.onClick();
+  assert.equal(section, 'build');
+  assert.equal(byId('ninfer-path-buildSource').props.value, '/verified/ninfer');
+  action('data-engine-open-job').props.onClick();
+  assert.equal(section, 'jobs');
+  assert.equal(focusId, 'fixture-plan');
+  action('data-resume-model-import').props.onClick();
+  assert.equal(resumes, 1);
+  assert.equal(controller.getSnapshot().drafts.qwen.value.port, '12345');
+  assert.deepEqual(writes().map(call => call.path), ['/engine-setup']);
+});
+
+test('directory preview pages and raw files use the actual response, reject stale actions and never register implicitly', async t => {
+  const { controller, api, exports, React, render } = setup();
+  t.after(() => controller.dispose());
+  api.data.library = { entries: [{ path: '/old/saved.gguf', kind: 'main' }] };
+  const entries = Array.from({ length: 25 }, (_, i) => ({ id: String(i), path: `/preview/model-${i}.gguf`, kind: 'main', available: true }));
+  entries.push({ id: 'extra', path: '/preview/auxiliary.bin', kind: 'auxiliary' });
+  const files = Array.from({ length: 50 }, (_, i) => ({ path: `/preview/shard-${i}`, bytes: 80 }));
+  api.handlers.set('/scan', ({ register }) => {
+    const library = { entries, files, scannedAt: register ? 'registered' : 'preview' };
+    if (register) api.data.library = library;
+    return reply({ register, found: entries, library });
+  });
+  await controller.refresh();
+  let library = 0, bound = null;
+  const view = () => render(React.createElement(exports.SettingsView, {
+    controller, state: controller.getSnapshot(), section: 'directories', openSection() {},
+    openLibrary() { library++; }, openBinding(entry) { bound = entry.id; },
+  }));
+  const field = id => element(view(), node => node.props.id === id);
+  const action = name => element(view(), node => node.props['data-directory-action'] === name);
+  const next = () => element(view(), node => node.props['data-directory-page'] === 'next').props.onClick();
+  const rows = () => field('localinfer-scan-detections');
+  const edit = value => field('ninfer-model-roots').props.onChange({ target: { value } });
+  const scans = () => api.calls.filter(call => call.path === '/scan').map(call => call.body);
+  edit(' /preview \n/preview');
+  assert.equal(action('scan').props.disabled, true);
+  await action('scan').props.onClick();
+  assert.deepEqual(scans(), []);
+  await action('preview').props.onClick();
+  assert.equal(elements(rows(), node => node.type === 'li').length, 24);
+  assert.doesNotMatch(strings(view()), /saved\.gguf|model-24\.gguf|打开文件库/);
+  next();
+  assert.match(strings(rows()), /model-24\.gguf.*auxiliary\.bin/);
+  const bindLast = element(rows(), node => node.props['data-bind-model-entry'] === '24').props.onClick;
+  const register = action('scan').props.onClick;
+  bindLast(); assert.equal(bound, '24'); bound = null;
+  element(view(), node => node.props['data-directory-raw']).props.onChange({ target: { checked: true } });
+  next(); next();
+  assert.match(strings(rows()), /shard-49/);
+  assert.equal(elements(rows(), node => node.props['data-bind-model-entry']).length, 0);
+  assert.equal(library, 0);
+  assert.equal(controller.getSnapshot().data.library.entries[0].path, '/old/saved.gguf');
+  edit('/changed');
+  assert.match(strings(view()), /目录已变化/);
+  assert.equal(action('scan').props.disabled, true);
+  bindLast(); await register();
+  assert.equal(bound, null);
+  assert.deepEqual(scans(), [{ roots: ['/preview'], register: false }]);
+  await action('preview').props.onClick();
+  assert.equal(action('scan').props.disabled, false);
+  const latest = action('scan').props.onClick, respond = api.handlers.get('/scan');
+  api.handlers.set('/scan', () => reply({ error: { message: 'Scan failed' } }, 500));
+  await action('preview').props.onClick();
+  assert.equal(action('scan').props.disabled, true);
+  await latest();
+  assert.ok(scans().every(body => body.register === false));
+  api.handlers.set('/scan', respond);
+  await action('preview').props.onClick();
+  await action('scan').props.onClick();
+  assert.deepEqual(scans().slice(-2), [{ roots: ['/changed'], register: false }, { roots: ['/changed'], register: true }]);
+  assert.equal(action('scan').props.disabled, true);
+  assert.deepEqual(api.data.settings.modelRoots, ['/models']);
+  element(view(), node => node.type === 'button' && strings(node) === '打开文件库').props.onClick();
+  assert.equal(library, 1);
+});
+
+test('settings policy save and undo preserve an invalid directory draft and disabling coexistence reviews the actual residents', async t => {
+  const { controller, api, exports, React, render } = setup();
+  t.after(() => controller.dispose());
+  api.data.settings.multiModel = true;
+  api.data.residentImpact = [{ id: 'draft/2', startedAt: 'second' }, { id: 'qwen', startedAt: 'first' }];
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.SettingsView, { controller, state: controller.getSnapshot(), section: 'workspace', openSection() {} }));
+  const field = id => element(view(), node => node.props.id === id);
+  const action = name => element(view(), node => node.type === 'button' && strings(node) === name);
+  const writes = () => api.calls.filter(call => call.path === '/settings').map(call => call.body);
+  const rootsText = '/invalid\0draft';
+  controller.editSettings({ rootsText, enginePath: '/edited' });
+  action('撤销修改').props.onClick();
+  assert.equal(controller.getSnapshot().settingsDraft.value.rootsText, rootsText);
+  assert.equal(field('ninfer-path-enginePath').props.value, '/opt/ninfer/ninfer');
+  field('ninfer-path-enginePath').props.onChange({ target: { value: '/policy/engine' } });
+  await action('保存设置').props.onClick();
+  assert.equal(writes()[0].enginePath, '/policy/engine');
+  assert.equal(Object.hasOwn(writes()[0], 'modelRoots'), false);
+  assert.equal(controller.getSnapshot().settingsDraft.value.rootsText, rootsText);
+  assert.equal(field('localinfer-multi-model').props.checked, true);
+  field('localinfer-multi-model').props.onChange({ target: { checked: false } });
+  const review = controller.getSnapshot().modeReview;
+  assert.deepEqual(json(review.residents), api.data.residentImpact);
+  assert.equal(writes().length, 1);
+  await controller.confirmModeChange(review);
+  assert.deepEqual(writes()[1], { multiModel: false, expectedResidents: api.data.residentImpact });
+  assert.equal(field('localinfer-multi-model').props.checked, false);
+  assert.equal(controller.getSnapshot().settingsDraft.value.rootsText, rootsText);
+});
+
+test('settings subnavigation waits for the one-time key and explicit acknowledgement, without disabling emergency stop', async t => {
+  const { controller, api, exports, React, render } = setup();
+  t.after(() => controller.dispose());
+  const running = { status: 'running', baseURL: 'https://[::1]:44443/v1', host: '::1', port: 44443, modelIds: ['qwen'], sessionId: 'before', canRotateKey: true };
+  api.data.publishedApi = running;
+  let release;
+  api.handlers.set('/published-api', () => new Promise(resolve => {
+    release = () => {
+      api.data.publishedApi = { ...running, sessionId: 'after' };
+      resolve(reply({ ok: true, publishedApi: api.data.publishedApi, apiKey: 'one-time-private-receipt' }));
+    };
+  }));
+  await controller.refresh();
+  controller.navigate('settings', 'api');
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const control = name => element(view(), node => node.props['data-published-api-' + name]);
+  const policy = () => element(view(), node => node.props.id === 'li-settings-workspace');
+  control('rotate-key').props.onClick();
+  const pending = control('rotate-confirm').props.onClick();
+  assert.equal(policy().props.disabled, true);
+  policy().props.onClick();
+  assert.equal(controller.getSnapshot().view.section, 'api');
+  assert.equal(controller.navigate('engines', 'runtimes'), false);
+  release(); await pending;
+  assert.equal(controller.getSnapshot().keyReview, 'after');
+  assert.equal(controller.navigate('engines', 'runtimes'), false);
+  assert.equal(policy().props.disabled, true);
+  assert.equal(control('stop').props.disabled, false);
+  assert.equal(strings(control('key')), 'one-time-private-receipt');
+  assert.doesNotMatch(JSON.stringify(controller.getSnapshot()), /one-time-private-receipt/);
+  control('ack').props.onClick();
+  assert.equal(controller.getSnapshot().keyReview, null);
+  assert.doesNotMatch(strings(view()), /one-time-private-receipt/);
+  policy().props.onClick();
+  assert.equal(controller.getSnapshot().view.section, 'workspace');
+  assert.equal(elements(view(), node => node.props.id === 'localinfer-published-api').length, 0);
+});
+
+async function structuredModelView(t, overrides) {
+  const data = fixture();
+  Object.assign(data.models[0], overrides);
+  const { controller, api, render, React, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  openCard(view, 'qwen');
+  const field = id => unique(view(), 'id', id).props;
+  const change = (id, value) => field(id).onChange({ target: { value } });
+  const click = id => { const button = field(id); assert.ok(!button.disabled); button.onClick(); };
+  const patch = () => exports.buildPatch(controller.getSnapshot().drafts.qwen.value, data.schema);
+  return { api, controller, view, field, change, click, patch };
+}
+
+test('structured model environment keeps colliding names and invalid drafts without overwrites', async t => {
+  const secret = 'sample-secret-for-fixture';
+  const { api, controller, view, field, change, click, patch } = await structuredModelView(t, { env: { HF_TOKEN: secret, OTHER: 'a:"b"\nline' } });
+  const raw = elements(view(), node => node.props.className === 'li-structured-raw');
+  assert.equal(raw.length, 3);
+  assert.ok(raw.every(node => node.type === 'details' && !node.props.open));
+  assert.equal(field('li-model-env-0-value').type, 'password');
+  assert.ok(!strings(view()).includes(secret));
+  change('li-model-env-1-name', 'HF_TOKEN');
+  assert.match(field('ninfer-json-env').value, /HF_TOKEN[\s\S]+HF_TOKEN/);
+  assert.equal(field('ninfer-json-env')['aria-invalid'], true);
+  assert.throws(patch, /不能重复/);
+  assert.equal(await controller.save('qwen'), false);
+  tab(view, 'li-detail-test'); tab(view, 'li-detail-parameters');
+  assert.equal(field('li-model-env-0-value').value, secret);
+  assert.equal(field('li-model-env-1-value').value, 'a:"b"\nline');
+  change('li-model-env-1-name', 'OTHER');
+  click('li-model-env-add');
+  change('li-model-env-2-value', 'false');
+  assert.throws(patch, /环境变量/);
+  change('li-model-env-2-name', '__proto__');
+  assert.deepEqual(json(patch().env), { HF_TOKEN: secret, OTHER: 'a:"b"\nline', ['__proto__']: 'false' });
+  click('li-model-env-1-remove');
+  assert.deepEqual(JSON.parse(field('ninfer-json-env').value), { HF_TOKEN: secret, ['__proto__']: 'false' });
+  change('ninfer-json-env', '{"ABC":"1","\\u0041BC":"2"}');
+  assert.throws(patch, /不能重复/);
+  change('ninfer-json-env', '{"ABC":"\\u0000"}');
+  assert.throws(patch, /空字符/);
+  change('ninfer-json-env', '{"broken":');
+  assert.equal(elements(view(), node => node.props.id === 'li-model-env-add').length, 0);
+  click('li-model-args-add');
+  assert.equal(field('ninfer-json-env').value, '{"broken":');
+  assert.equal(await controller.save('qwen'), false);
+  assert.ok(!api.calls.some(({ path }) => ['/configure', '/start'].includes(path)));
+});
+
+test('structured model argv preserves ordered tokens, repeated flags, blanks, whitespace and explicit false', async t => {
+  const extraArgs = ['--future', '  x y  ', '--future', '', '--foo=bar', '--', '$(literal)'];
+  const { api, controller, field, change, click, patch } = await structuredModelView(t, { extraArgs, options: { 'flash-attn': false, future: 'kept' } });
+  assert.equal(field('li-model-args-0-up').disabled, true);
+  assert.equal(field('li-model-args-6-down').disabled, true);
+  click('li-model-args-4-up'); click('li-model-args-3-down');
+  assert.deepEqual(json(patch().extraArgs), extraArgs);
+  click('li-model-args-4-remove'); click('li-model-args-add');
+  change('li-model-args-6-value', '  "quoted" ∆  ');
+  const expected = ['--future', '  x y  ', '--future', '', '--', '$(literal)', '  "quoted" ∆  '];
+  assert.deepEqual(JSON.parse(field('ninfer-json-args').value), expected);
+  change('ninfer-json-args', '["--api-key", "private", "--token=secret", "--max-tokens", "8"]');
+  assert.equal(field('li-model-args-1-value').type, 'password');
+  assert.equal(field('li-model-args-2-value').type, 'password');
+  assert.equal(field('li-model-args-4-value').type, 'text');
+  change('ninfer-json-args', '[false]');
+  assert.equal(field('ninfer-json-args')['aria-invalid'], true);
+  assert.equal(await controller.save('qwen'), false);
+  change('ninfer-json-args', JSON.stringify(expected));
+  assert.ok(!api.calls.some(({ path }) => ['/configure', '/start'].includes(path)));
+  assert.equal(await controller.save('qwen'), true);
+  const sent = api.calls.find(({ path }) => path === '/configure').body.patch;
+  assert.deepEqual(sent.extraArgs, expected);
+  assert.deepEqual(sent.options, { 'flash-attn': false, future: 'kept' });
+});
+
+test('structured model efforts edit labels, ordering and defaults while retaining malformed JSON', async t => {
+  const { controller, view, field, change, click, patch } = await structuredModelView(t, { reasoningEfforts: [{ id: 'none' }], defaultReasoningEffort: 'none' });
+  assert.equal(field('li-model-efforts-0-remove').disabled, true);
+  click('li-model-efforts-add');
+  change('li-model-efforts-1-id', 'high');
+  change('li-model-efforts-1-value', '深入思考');
+  click('li-model-efforts-1-up');
+  change('ninfer-reasoning-default', 'high');
+  assert.deepEqual(json(patch().reasoningEfforts), [{ id: 'high', name: '深入思考' }, { id: 'none' }]);
+  assert.equal(patch().options['default-reasoning-effort'], 'high');
+  click('li-model-efforts-0-remove');
+  assert.equal(field('ninfer-reasoning-default')['aria-invalid'], true);
+  assert.equal(await controller.save('qwen'), false);
+  change('ninfer-reasoning-default', 'none');
+  change('ninfer-reasoning-efforts', '["none", {"id":"medium","name":"均衡"}]');
+  assert.equal(field('li-model-efforts-1-value').value, '均衡');
+  change('li-model-efforts-1-value', '');
+  assert.deepEqual(json(patch().reasoningEfforts), [{ id: 'none' }, { id: 'medium' }]);
+  change('ninfer-reasoning-efforts', '["none",');
+  change('ninfer-reasoning-mode', 'toggle');
+  assert.equal(field('ninfer-reasoning-efforts').value, '["none",');
+  assert.match(strings(view()), /推理档位须为有效的 JSON 数组/);
+  assert.equal(field('ninfer-reasoning-default').disabled, true);
+  assert.equal(await controller.save('qwen'), false);
+});
+
+const cudaA = 'GPU-aaaaaaaa-1111-2222-3333-444444444444';
+const cudaB = 'GPU-bbbbbbbb-1111-2222-3333-555555555555';
+const cudaBinding = (...uuids) => ({ type: 'cuda', uuids });
+function cudaClientFixture() {
+  const data = ggufFixture(), GiB = 1024 ** 3;
+  const gpu = { vendor: 'nvidia', memoryTotalBytes: 16 * GiB, memoryUsedBytes: 6 * GiB, memoryAvailableBytes: 10 * GiB };
+  Object.assign(data.hardware, { memoryKind: 'discrete', gpus: [
+    { ...gpu, name: 'First GPU', uuid: cudaA, index: 7 }, { ...gpu, name: 'Second GPU', uuid: cudaB, index: 2 },
+    { ...gpu, name: 'Missing identity', index: 3 },
+  ] });
+  data.runtimes[0].capabilities = { cuda: true };
+  data.schemas.llamacpp.push({ key: 'tensor-split', type: 'string' }, { key: 'n-gpu-layers', type: 'number' });
+  return data;
+}
+
+test('local CUDA selections use ordered UUIDs and share the full parameter editor; saved, missing and measured GPUs stay distinct', async t => {
+  const data = cudaClientFixture(), id = 'llamacpp-profile';
+  const model = data.models.find(row => row.id === id);
+  Object.assign(model, { status: 'running', pid: 77, deviceBinding: cudaBinding(cudaB), launchScript: 'llama-server' });
+  data.occupancy.models = [{ id, pid: 77, gpuAllocations: [{ uuid: cudaA, index: 7, bytes: 1024 ** 3 }] }];
+  const { api, controller, render, React, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  assert.match(strings(unique(view(), 'data-model-id', id)), /GPU 配置：#2 Second GPU/);
+  controller.openModel(id);
+  const prop = (key, value = true) => unique(view(), 'data-gpu-' + key, value).props;
+  const panel = () => unique(view(), 'data-device-assignment', true);
+  const value = () => controller.getSnapshot().drafts[id].value;
+  assert.match(strings(panel()), /已用 6 GiB · 可用 10 GiB/);
+  assert.match(strings(panel()), /进程实测：#7 First GPU · 1 GiB/);
+  assert.equal(prop('uuid', cudaB).checked, true);
+  assert.equal(elements(panel(), n => n.props.type === 'checkbox' && n.props.disabled).length, 1);
+  prop('uuid', cudaA).onChange({ target: { checked: true } });
+  assert.deepEqual(json(value().deviceBinding), cudaBinding(cudaB, cudaA));
+  prop('earlier', cudaA).onClick();
+  assert.deepEqual(json(value().deviceBinding), cudaBinding(cudaA, cudaB));
+  prop('split', 'equal').onClick();
+  prop('ratio', 0).onChange({ target: { value: '3' } });
+  assert.equal(value().options['tensor-split'], '3,1');
+  controller.editOption(id, 'tensor-split', '2,5');
+  assert.equal(prop('ratio', 1).value, '5');
+  controller.editOption(id, 'tensor-split', '0,0');
+  assert.equal(await controller.save(id), false);
+  assert.match(strings(panel()), /不能全为零/);
+  prop('split', 'clear').onClick();
+  prop('restore').onClick();
+  assert.deepEqual(json(value().deviceBinding), cudaBinding(cudaB));
+  api.data.hardware.gpus[1].uuid = 'GPU-cccccccc-1111-2222-3333-555555555555';
+  await controller.refresh();
+  assert.match(strings(panel()), /不会自动替换/);
+  assert.equal(prop('missing', cudaB).disabled, undefined);
+  assert.deepEqual(json(value().deviceBinding), cudaBinding(cudaB));
+  prop('clear').onClick();
+  assert.equal(await controller.save(id), true);
+  assert.equal(api.calls.find(call => call.path === '/configure').body.patch.deviceBinding, null);
+});
+
+test('raw visibility variables survive until explicitly removed; binding travels separately from argv, previews and presets restore null', async t => {
+  const data = cudaClientFixture(), id = 'qwen';
+  data.models[0].env = { CUDA_VISIBLE_DEVICES: '0,1', other: 'keep' };
+  data.models[0].launchScript = 'ninfer';
+  const { api, controller, render, React, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh(); controller.openModel(id);
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const prop = (key, value = true) => unique(view(), 'data-gpu-' + key, value).props;
+  const draft = () => controller.getSnapshot().drafts[id].value;
+  prop('mode').onChange({ target: { value: 'manual' } });
+  prop('uuid', cudaB).onChange({ target: { checked: true } });
+  assert.match(strings(view()), /手动绑定与 CUDA_VISIBLE_DEVICES 冲突/);
+  assert.equal(await controller.save(id), false);
+  assert.deepEqual(JSON.parse(draft().envText), data.models[0].env);
+  prop('unset', 'CUDA_VISIBLE_DEVICES').onClick();
+  assert.deepEqual(JSON.parse(draft().envText), { other: 'keep' });
+  const binding = cudaBinding(cudaB);
+  const preview = exports.buildPatch(draft(), data.schema);
+  assert.deepEqual(json(preview.deviceBinding), binding);
+  assert.deepEqual(json(preview.env), { other: 'keep' });
+  for (const change of [{ deviceBinding: cudaBinding() }, { deviceBinding: cudaBinding('GPU-123') },
+    { deviceBinding: cudaBinding(cudaA, cudaA.toUpperCase()) }, { nodeId: 'remote' }, { connectMode: 'endpoint' },
+    { envText: '{"nvidia_visible_devices":""}' }, { envText: '{"OTHER":"1","OTHER":"2"}' }]) {
+    assert.throws(() => exports.buildPatch({ ...draft(), ...change }, data.schema));
+  }
+  api.handlers.set('/launch', body => reply({ script: 'ninfer', patch: body.action === 'load-preset' ? { deviceBinding: null } : { options: { threads: 12 } } }));
+  controller.editLaunchScript(id, 'ninfer --threads 12');
+  assert.equal(await controller.parseLaunch(id), true);
+  assert.deepEqual(api.calls.find(call => call.path === '/launch').body.patch.deviceBinding, binding);
+  assert.deepEqual(json(draft().deviceBinding), binding, 'argv parsing cannot drop an environment-only constraint');
+  assert.equal(await controller.loadLaunchPreset(id, 'legacy'), true);
+  assert.equal(draft().deviceBinding, null);
+  controller.edit(id, { deviceBinding: binding });
+  api.handlers.set('/launch', () => reply({ script: 'ninfer', patch: { options: {} } }));
+  assert.equal(await controller.loadLaunchPreset(id, 'pre-binding'), true);
+  assert.equal(draft().deviceBinding, null);
+});
+
+test('CUDA imports honor CPU profiles, runtime evidence, shared memory and the native tensor-parallel setting', async t => {
+  const data = cudaClientFixture();
+  data.hardware.memoryKind = 'unified';
+  const { api, controller, render, React, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.ModelImport, { controller, state: controller.getSnapshot(), initialBackend: 'llamacpp',
+    initialEntry: { path: '/models/test.gguf', name: 'GPU fixture' }, close() {} }));
+  const prop = (key, value = true) => unique(view(), 'data-gpu-' + key, value).props;
+  const change = (id, value) => unique(view(), 'id', id).props.onChange({ target: { value } });
+  assert.match(strings(view()), /CPU 起步配置不能绑定/);
+  change(launchProfileField, 'engine-default');
+  change('localinfer-import-runtime', 'llama');
+  prop('mode').onChange({ target: { value: 'manual' } });
+  prop('uuid', cudaB).onChange({ target: { checked: true } });
+  assert.match(strings(view()), /统一内存 · 已用 64 GiB · 可用 64 GiB/);
+  assert.doesNotMatch(strings(view()), /已用 6 GiB/);
+  change('ninfer-path-importDevice', '0');
+  assert.match(strings(view()), /手动绑定与 CUDA_VISIBLE_DEVICES 冲突/);
+  prop('unset', 'CUDA_VISIBLE_DEVICES').onClick();
+  assert.equal(unique(view(), 'id', 'ninfer-path-importDevice').props.value, '');
+  change('localinfer-import-backend', 'sglang');
+  change('localinfer-import-runtime', 'sg-python');
+  prop('uuid', cudaA).onChange({ target: { checked: true } });
+  prop('tp', 'tp-size').onChange({ target: { value: '2' } });
+  assert.equal(unique(view(), 'id', 'localinfer-import-option-tp-size').props.value, '2');
+  api.handlers.set('/models', () => reply({ ok: true, id: 'bound' }));
+  await view().props.onSubmit({ preventDefault() {} });
+  const created = api.calls.find(call => call.path === '/models').body.model;
+  assert.deepEqual(created.deviceBinding, cudaBinding(cudaB, cudaA));
+  assert.deepEqual(created.env, {});
+  assert.equal(created.options['tp-size'], 2);
+  const draft = { ...exports.makeModelImportDraft(data, 'llamacpp'), name: 'gguf', modelPath: '/test.gguf', engineRuntimeId: 'llama', deviceBinding: cudaBinding(cudaA) };
+  assert.equal(exports.modelImportInput(draft, data).launchProfile, 'engine-default');
+  assert.throws(() => exports.modelImportInput({ ...draft, launchProfile: 'cpu' }, data), /CPU/);
+  assert.throws(() => exports.modelImportInput({ ...draft, options: { 'n-gpu-layers': 0 } }, data), /已禁用 GPU/);
+  assert.throws(() => exports.modelImportInput({ ...draft, options: { 'main-gpu': '1' } }, data), /逻辑设备/);
+  data.runtimes[0].env = { GGML_CUDA_VISIBLE_DEVICES: cudaA };
+  assert.throws(() => exports.modelImportInput(draft, data), /运行时已设置/);
+  delete data.runtimes[0].env;
+  data.runtimes[0].capabilities.cuda = false;
+  assert.throws(() => exports.modelImportInput(draft, data), /未报告 CUDA/);
+});
+
+function resourceMonitorFixture(storage) {
+  const view = overviewFixture(storage), { data, sample } = view, GiB = 1024 ** 3;
+  sample.occupancy.pools[0].kind = 'system';
+  sample.hardware.gpus = [
+    { name: 'Twin', index: 3, uuid: 'GPU-abcd', pciBusId: '00000000:03:00.0', memoryTotalBytes: 24 * GiB,
+      memoryUsedBytes: 7 * GiB, memoryAvailableBytes: 16 * GiB, utilization: 62, temperature: 55, powerWatts: 102.5 },
+    { name: 'Twin', index: 1, uuid: 'GPU-ef01', memoryTotalBytes: 48 * GiB, memoryUsedBytes: 0, utilization: 0, temperature: null, powerWatts: 0 },
+  ];
+  data.models[0].deviceBinding = { type: 'cuda', uuids: ['GPU-ef01'] };
+  data.models.push({ id: 'second', name: 'Main', status: 'stopped', deviceBinding: { type: 'cuda', uuids: ['GPU-abcd', 'GPU-beef'] } });
+  sample.occupancy.models[0].gpuAllocations = [{ uuid: 'GPU-ABCD', index: 3, bytes: 5 * GiB }];
+  return view;
+}
+
+test('GPU overview separates identical devices, measured instances, saved bindings and unmapped targets', () => {
+  const { header, hardware, data, sample, mode, requests } = resourceMonitorFixture();
+  const gpu = id => unique(header(), 'data-resource-gpu', id);
+  const detail = id => unique(hardware(), 'data-hardware-gpu', id);
+  const part = (id, key) => strings(unique(detail(id), key, true));
+  assert.equal(unique(header(), 'data-resource-group', true).props.value, 'gpu');
+  assert.equal(element(header(), n => n.props.className === 'li-resource-hosts').props.tabIndex, 0);
+  assert.match(strings(gpu('GPU-abcd')), /GPU 3.*Twin.*62%.*7 GiB \/ 24 GiB.*55°C.*102.5 W.*Main.*owned.*5 GiB/);
+  assert.match(strings(gpu('GPU-ef01')), /GPU 1.*Twin.*0%.*0 GiB \/ 48 GiB.*0 W/);
+  assert.doesNotMatch(strings(gpu('GPU-ef01')), /Main|owned|55°C|102.5 W/);
+  assert.match(part('GPU-abcd', 'data-gpu-allocations'), /Main.*owned.*PID 74.*5 GiB/);
+  assert.match(part('GPU-abcd', 'data-gpu-plans'), /Main.*second/);
+  assert.doesNotMatch(part('GPU-abcd', 'data-gpu-plans'), /owned/);
+  assert.match(part('GPU-ef01', 'data-gpu-plans'), /owned/);
+  assert.match(strings(unique(hardware(), 'data-unverified-plans', 'local')), /GPU-beef.*second/);
+  assert.equal(elements(hardware(), n => 'data-vram-pool' in n.props).length, 2);
+  assert.doesNotMatch(strings(header()), /second|23 GiB|GPU-beef/);
+  assert.match(strings(unique(header(true), 'data-resource-gpu', 'GPU-abcd')), /GPU 3.*62%.*7 GiB \/ 24 GiB/);
+  assert.equal(header().props['data-mode'], 'full');
+  mode('collapsed'); assert.equal(elements(header(), node => node.props['data-resource-gpu']).length, 0);
+  mode('full');
+  const measured = sample.occupancy.models[0];
+  measured.pid = 75; assert.doesNotMatch(strings(gpu('GPU-abcd')), /Main/);
+  measured.pid = 74; measured.gpuAllocations = [{ uuid: 'GPU-ffff', index: 3, bytes: 987 }, { index: 1, bytes: 321 }];
+  assert.doesNotMatch(strings(header()), /Main/, 'indexes and display names cannot replace a measured UUID');
+  delete measured.gpuAllocations;
+  assert.doesNotMatch(strings(header()), /Main|23 GiB/, 'aggregate allocation is never spread across devices');
+  unique(hardware(), 'data-process-attribution', 'local').props.onToggle({ currentTarget: { open: true } });
+  assert.match(strings(unique(hardware(), 'data-process-attribution', 'local')), /owned.*23 GiB/);
+  measured.gpuAllocations = [{ uuid: 'GPU-abcd', index: 3, bytes: null }];
+  assert.match(part('GPU-abcd', 'data-gpu-allocations'), /owned.*未知/);
+  data.models[0].status = 'stopped'; assert.doesNotMatch(strings(header()), /Main/);
+  assert.deepEqual(requests, []);
+});
+
+test('GPU pins survive reordering and view changes, stay scoped to the pinned host and never grant SSH consent', () => {
+  const storage = new Map(), localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) };
+  const first = resourceMonitorFixture(localStorage), { header, hardware, data, requests } = first;
+  data.nodes[1].hardware = { memoryKind: 'discrete', gpus: first.sample.hardware.gpus.map(gpu => ({ ...gpu })) };
+  const shown = tree => elements(tree, n => n.props['data-resource-gpu']).map(n => [n.props['data-gpu-host'], n.props['data-resource-gpu']]);
+  const group = (view, value) => unique(view(), 'data-resource-group', true).props.onChange({ target: { value } });
+  const unpin = (host, uuid) => unique(unique(hardware(), 'data-hardware-host', host), 'data-gpu-pin', uuid).props.onChange({ target: { checked: false } });
+  assert.equal(shown(header()).length, 4);
+  assert.doesNotMatch(strings(unique(hardware(), 'data-hardware-host', 'worker')), /owned|second|PID 74/);
+  unpin('local', 'GPU-ef01'); unpin('worker', 'GPU-abcd');
+  assert.deepEqual(shown(header()), [['local', 'GPU-abcd'], ['worker', 'GPU-ef01']]);
+  group(header, 'host'); assert.deepEqual(shown(header()), []);
+  const stored = JSON.parse(storage.get('dsh-localinfer:resource-overview:v1'));
+  assert.deepEqual(stored, { mode: 'full', hostIds: null, groupBy: 'host', gpuPins: [['local', ['GPU-abcd']], ['worker', ['GPU-ef01']]] });
+  assert.deepEqual(requests, []);
+  const restored = resourceMonitorFixture(localStorage); restored.data.nodes = data.nodes;
+  restored.sample.hardware.gpus.reverse(); restored.sample.hardware.gpus[1].index = 8;
+  [restored.data.nodes[1], restored.data.nodes[2]] = [restored.data.nodes[2], restored.data.nodes[1]];
+  assert.deepEqual(shown(restored.header()), []);
+  group(restored.header, 'gpu');
+  assert.deepEqual(shown(restored.header()), [['local', 'GPU-abcd'], ['worker', 'GPU-ef01']]);
+  assert.match(strings(unique(restored.header(), 'data-resource-gpu', 'GPU-abcd')), /GPU 8/);
+  restored.sample.hardware.gpus[1].uuid = 'GPU-bfff';
+  assert.deepEqual(shown(restored.header()), [['worker', 'GPU-ef01']], 'never silently repin another device at the same index');
+  unique(restored.hardware(), 'data-gpu-reset', 'local').props.onClick();
+  assert.deepEqual(shown(restored.header()), [['local', 'GPU-ef01'], ['local', 'GPU-bfff'], ['worker', 'GPU-ef01']]);
+  assert.deepEqual(restored.requests, []);
+});
+
+test('GPU display avoids double counting unified memory, rejects unsafe pin data and handles missing sensors', () => {
+  const storage = new Map([['dsh-localinfer:resource-overview:v1', JSON.stringify({ gpuPins: [['local', ['GPU-abc/secret']], ['bad/path', ['GPU-abc']]] })]]);
+  const { sample, header, hardware, mode } = resourceMonitorFixture({ getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) });
+  sample.occupancy.pools[0].kind = 'unified';
+  const [one, two] = sample.hardware.gpus;
+  sample.hardware.gpus = [one];
+  assert.equal(unique(header(), 'data-resource-group', true).props.value, 'host');
+  assert.equal(elements(header(), n => n.props['data-resource-gpu']).length, 0);
+  assert.equal(strings(unique(unique(header(), 'data-resource-host', 'local'), 'data-resource-ring', 'observed')), '75%');
+  sample.hardware.gpus.push(two);
+  assert.match(strings(unique(header(), 'data-resource-gpu', 'GPU-abcd')), /共享内存/);
+  assert.equal(elements(hardware(), n => 'data-vram-pool' in n.props).length, 0);
+  assert.doesNotMatch(strings([header(), hardware()]), /24 GiB|48 GiB/);
+  sample.occupancy.pools[0].kind = 'system';
+  one.measurementStale = true; two.sharesSystemMemory = true;
+  const stale = unique(header(), 'data-resource-gpu', 'GPU-abcd');
+  assert.match(strings(stale), /旧快照.*— \/ 24 GiB/);
+  assert.doesNotMatch(strings(stale), /62%|55°C|102.5 W|Main|7 GiB/);
+  assert.equal(elements(hardware(), n => 'data-vram-pool' in n.props).length, 1);
+  delete one.uuid; two.uuid = 'GPU-secret/path'; two.pciBusId = 'private.example';
+  assert.equal(unique(hardware(), 'data-gpu-pin', '0000:03:00.0').props.disabled, false);
+  assert.equal(unique(hardware(), 'data-gpu-pin', 'GPU 1').props.disabled, true);
+  mode('compact');
+  assert.doesNotMatch(JSON.stringify([...storage]), /secret|path|private|gpuPins/);
+  assert.doesNotMatch(strings([header(), hardware()]), /NaN|Infinity|undefined/);
+});
+
+test('GPU attribution rejects duplicate identifiers and mismatched process samples', () => {
+  const { sample, hardware, header } = resourceMonitorFixture();
+  const row = sample.occupancy.models[0], [one, two] = sample.hardware.gpus;
+  two.uuid = one.uuid;
+  assert.doesNotMatch(strings(header()), /Main/);
+  assert.match(strings(unique(hardware(), 'data-unverified-plans', 'local')), /GPU-abcd/);
+  two.uuid = 'GPU-ef01';
+  row.gpuAllocations.push({ ...row.gpuAllocations[0] });
+  assert.doesNotMatch(strings(header()), /Main/);
+  row.gpuAllocations.pop(); row.external = true;
+  assert.doesNotMatch(strings(header()), /Main/);
+  row.external = false; sample.occupancy.models.push({ ...row });
+  assert.doesNotMatch(strings(header()), /Main/);
+  sample.occupancy.models.pop();
+  assert.match(strings(header()), /Main/);
+});
+
+test('GPU view, hardware bindings and selection controls follow the active language', async t => {
+  const { exports, hardware, header } = resourceMonitorFixture(), api = backend();
+  const en = JSON.parse(await readFile(new URL('../lib/locale-en.json', import.meta.url), 'utf8'));
+  api.handlers.set('/locale/en', () => reply(en));
+  const controller = exports.createController(api.runtime); t.after(() => controller.dispose());
+  await controller.setLanguage('en');
+  assert.match(strings(header()), /Measured allocations.*By GPU.*By host/);
+  assert.match(strings(hardware()), /GPUs and allocations.*Saved bindings.*Unverified GPU bindings/);
+  assert.doesNotMatch(strings([header(), hardware()]), /\p{Script=Han}/u);
+});
+
+test('local GPU advice respects tensor parallelism, live allocations and active bindings; only an explicit click changes the draft', async t => {
+  const data = cudaClientFixture(), id = 'sglang-profile', GiB = 1024 ** 3;
+  const [first, second] = data.hardware.gpus, third = 'GPU-cccccccc-1111-2222-3333-666666666666';
+  const hardware = { memoryKind: 'discrete', gpuSampledAt: new Date().toISOString(), gpus: [
+    { ...first, utilization: 1 }, { ...second, utilization: 0, memoryAvailableBytes: 12 * GiB, memoryUsedBytes: 4 * GiB },
+    { ...second, name: 'Reserved', uuid: third, index: 8, utilization: 0, memoryAvailableBytes: 15 * GiB, memoryUsedBytes: GiB },
+  ] };
+  const occupancy = { models: [] };
+  Object.assign(data.models[0], { status: 'starting', deviceBinding: cudaBinding(third) });
+  Object.assign(data.models.find(row => row.id === id), { options: { 'tp-size': 2, dtype: 'auto' }, env: { OTHER: 'keep' }, extraArgs: ['--log-level', 'debug'] });
+  const { api, controller, render, React, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh(); controller.openModel(id);
+  let sample = { hardware, occupancy };
+  controller.getTelemetry = () => sample;
+  const panel = () => unique(render(React.createElement(exports.Studio, { controller })), 'data-device-assignment', true);
+  const apply = () => elements(panel(), row => row.props['data-gpu-suggest'])[0]?.props;
+  const draft = () => controller.getSnapshot().drafts[id].value;
+  const before = json(draft());
+  assert.match(strings(panel()), /Second GPU.*12 GiB.*First GPU.*10 GiB.*未核验/);
+  assert.doesNotMatch(strings(panel()), /Reserved/);
+  const prior = apply();
+  sample = { ...sample, occupancy: { models: [{ id: 'other', gpuAllocations: [{ uuid: cudaA.toUpperCase() }] }] } };
+  assert.equal(apply(), undefined, 'not enough free cards for TP=2');
+  prior.onClick();
+  assert.deepEqual(json(draft()), before, 'an old suggestion cannot apply after a new sample');
+  sample = { hardware, occupancy };
+  apply().onClick();
+  assert.deepEqual(json(draft()), { ...before, deviceBinding: cudaBinding(cudaB, cudaA) });
+  hardware.gpus[1].utilization = 100;
+  assert.equal(apply(), undefined);
+  assert.deepEqual(json(draft().deviceBinding), cudaBinding(cudaB, cudaA));
+  assert.ok(!api.calls.some(call => ['/configure', '/start', '/launch'].includes(call.path)));
+});
+
+test('GPU advice needs fresh, distinct dedicated NVIDIA readings and never overrides a user or runtime constraint', async t => {
+  const data = cudaClientFixture(), id = 'llamacpp-profile';
+  const [a, b] = data.hardware.gpus.map(gpu => ({ ...gpu, utilization: 0 }));
+  const current = { memoryKind: 'discrete', gpuSampledAt: new Date().toISOString(), gpus: [a, b] };
+  const { api, controller, render, React, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh(); controller.openModel(id);
+  const sample = { hardware: current, occupancy: { models: [] } };
+  controller.getTelemetry = () => sample;
+  const panel = () => unique(render(React.createElement(exports.Studio, { controller })), 'data-device-assignment', true);
+  const advised = () => elements(panel(), row => row.props['data-gpu-suggest']).length;
+  assert.equal(advised(), 1);
+  for (const change of [{ gpus: [a] }, { memoryKind: 'unified' }, { identityCached: true }, { gpuSampledAt: null },
+    { gpuSampledAt: '2001-01-01T00:00:00Z' }, { gpus: [a, { ...b, measurementStale: true }] },
+    { gpus: [a, { ...b, vendor: 'amd' }] }, { gpus: [a, { ...b, uuid: cudaA.toUpperCase() }] },
+    { gpus: [a, { ...b, uuid: 'GPU-bbbb' }] }, { gpus: [a, { ...b, sharesSystemMemory: true }] }]) {
+    sample.hardware = { ...current, ...change };
+    assert.equal(advised(), 0, JSON.stringify(change));
+  }
+  sample.hardware = current;
+  sample.stale = true; assert.equal(advised(), 0); sample.stale = false;
+  b.utilization = 90;
+  assert.match(strings(panel()), /First GPU/); assert.doesNotMatch(strings(panel()), /Second GPU/);
+  controller.editOption(id, 'tensor-split', '1,1');
+  assert.equal(advised(), 0);
+  b.utilization = 0; assert.equal(advised(), 1);
+  a.computeCapability = '8.9'; b.computeCapability = '9.0'; assert.equal(advised(), 0);
+  b.computeCapability = '8.9'; assert.equal(advised(), 1);
+  controller.edit(id, { deviceBinding: cudaBinding(cudaB, cudaA) });
+  assert.equal(advised(), 0);
+  controller.edit(id, { deviceBinding: null, envText: '{"CUDA_VISIBLE_DEVICES":"1"}' });
+  assert.equal(advised(), 0);
+  controller.edit(id, { envText: '{}', extraArgsText: '["-dev", "CUDA0"]' });
+  assert.equal(advised(), 0);
+  controller.edit(id, { extraArgsText: '[]' });
+  api.data.runtimes[0].env = { SGLANG_DEVICE: 'cpu' };
+  await controller.refresh(); assert.equal(advised(), 0);
+  api.data.runtimes[0].env = {}; api.data.runtimes[0].extraArgs = ['--device=CUDA0'];
+  await controller.refresh(); assert.equal(advised(), 0);
+  api.data.runtimes[0].extraArgs = []; await controller.refresh();
+  const en = JSON.parse(await readFile(new URL('../lib/locale-en.json', import.meta.url), 'utf8'));
+  api.handlers.set('/locale/en', () => reply(en)); await controller.setLanguage('en');
+  assert.match(strings(panel()), /Suggested GPUs.*Model fit has not been verified.*Apply GPUs to draft only/);
+});
+
+test('applying local GPU advice in the import form does not submit or switch the launch profile', async t => {
+  const data = cudaClientFixture(), { api, controller, render, React, exports } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh();
+  const sample = { hardware: { memoryKind: 'discrete', gpuSampledAt: new Date().toISOString(),
+    gpus: data.hardware.gpus.map(gpu => ({ ...gpu, utilization: 0 })) }, occupancy: { models: [] } };
+  controller.getTelemetry = () => sample;
+  const view = () => render(React.createElement(exports.ModelImport, { controller, state: controller.getSnapshot(), initialBackend: 'llamacpp', close() {} }));
+  unique(view(), 'id', 'localinfer-import-runtime').props.onChange({ target: { value: 'llama' } });
+  assert.equal(elements(view(), node => node.props['data-gpu-suggest']).length, 0, 'CPU profile');
+  unique(view(), 'id', launchProfileField).props.onChange({ target: { value: 'engine-default' } });
+  const button = unique(view(), 'data-gpu-suggest', true);
+  assert.equal(button.props.type, 'button'); button.props.onClick();
+  assert.equal(unique(view(), 'data-gpu-uuid', cudaA).props.checked, true);
+  assert.equal(unique(view(), 'id', launchProfileField).props.value, 'engine-default');
+  assert.ok(!api.calls.some(call => ['/models', '/start', '/launch'].includes(call.path)));
+});
+
+async function instanceWorkspace(t) {
+  const data=cudaClientFixture(); data.revision=17; data.settings.multiModel=true;
+  data.nodes=[{id:'local',kind:'local',name:'Local'},
+    {id:'peer',kind:'ssh',name:'Worker',enabled:true,rpcEndpoint:'[fd00::1]:50001',rpcWorker:{status:'running',device:'CUDA0'}},
+    {id:'gone',kind:'ssh',enabled:false,rpcEndpoint:'[fd00::2]:50001'},
+    {id:'missing',kind:'ssh',enabled:true}];
+  const id='llamacpp-profile', key='instance-copy';
+  const template=data.models.find(m=>m.id===id);
+  Object.assign(template,{name:'Language model',modelPath:'/legacy/original.gguf',artifactPath:'/local/current.gguf',
+    options:{'ctx-size':4096},enabled:false,env:{TEST_OVERRIDE:'not-to-be-echoed'}});
+  Object.assign(data.runtimes[0], {capabilities:{rpc:true,cuda:true},flags:['rpc','ctx-size','n-gpu-layers','tensor-split']});
+  data.cluster={rpc:{serverPath:data.runtimes[0].path,clientSupported:true}};
+  const {controller,api,exports,React,render}=setup(data);t.after(()=>controller.dispose());
+  attachDeployments(api,{configured:true,models:[{id:'fixed',name:'fixed TP2',backendId:'tensorfold',nodeIds:['local','peer'],status:'stopped',actions:[],launchEditor:true,launchEditorEditable:true}]});
+  api.handlers.set('/deployments/launch',body=>reply({id:body.id,editable:true,fields:[{key:'CONTEXT',type:'integer',group:'Limits',label:'Context'}],
+    values:{CONTEXT:65536},extraArgs:[],laneContexts:[],revision:'r1'}));
+  api.handlers.set('/models',body=>{
+    assert(['preview-copy','copy'].includes(body.action));assert.equal(body.expectedRevision,api.data.revision);
+    const preview=body.action==='preview-copy';
+    const result={ok:true,preview,revision:api.data.revision+Number(!preview),id:key,port:body.port || 22123,name:body.name,
+      engineType:'llamacpp',enabled:body.enabled,engineRuntimeId:body.engineRuntimeId||'',deviceBinding:body.deviceBinding,
+      rpcNodeIds:body.rpcNodeIds,tensorSplit:body.tensorSplit||'',warnings:['fixture reviewed'],options:{...template.options,...body.options}};
+    if(!preview) {
+      assert.equal(body.port,22123);api.data.revision++;
+      api.data.models.push({...template,id:key,name:body.name,options:result.options,deviceBinding:result.deviceBinding,
+        rpcNodeIds:result.rpcNodeIds,enabled:result.enabled,port:result.port});
+    }
+    return reply(result);
+  });
+  await controller.refresh(); await controller.refreshDeployments();
+  const view=()=>render(React.createElement(exports.Studio,{controller}));
+  const by=(prop,key)=>unique(view(),prop,key), field=name=>by('data-instance-field',name), act=name=>by('data-instance-action',name).props.onClick();
+  const change=(el,value)=>el.props.onChange({target:{value,checked:value}});
+  const calls=()=>api.calls.filter(c=>c.method==='POST').map(c=>c.body);
+  return {api,controller,id,key,view,by,field,act,change,calls};
+}
+
+test('independent copy checks a versioned request and opens only the new profile; stale confirmation cannot submit',async t=>{
+  const {controller,api,id,key,view,by,field,act,change,calls}=await instanceWorkspace(t);
+  controller.edit(id,{port:'29990'});
+  by('data-card-more',id).props.onClick();by('data-instance-copy',id).props.onClick();
+  assert.match(strings(by('data-instance-mode','local')),/未保存的修改/);
+  assert.equal(by('data-instance-action','save').props.disabled,true);
+  change(field('name'),'Independent');change(by('data-gpu-mode',true),'manual');
+  change(by('data-gpu-uuid',cudaB),true);change(by('id','ninfer-option-ctx-size'),'12345');
+  assert.equal(calls().length,0);assert.equal(await act('preview'),true);
+  assert.equal(calls()[0].options['ctx-size'],12345);
+  assert.deepEqual(calls()[0].deviceBinding,cudaBinding(cudaB));
+  assert.doesNotMatch(JSON.stringify(calls()), /not-to-be-echoed|\/models\/|envText|extraArgs/);
+  const stale=by('data-instance-action','save');change(field('name'),'Updated');
+  assert.equal(await stale.props.onClick(),false);assert.equal(calls().length,1);
+  await act('preview'); api.data.revision++;await controller.refresh(true);
+  assert.equal(by('data-instance-action','save').props.disabled,true);assert.equal(await act('save'),false);
+  assert.equal(await act('preview'),true);assert.equal(await act('save'),true);
+  assert.deepEqual(calls().map(row=>row.action),['preview-copy','preview-copy','preview-copy','copy']);
+  assert.equal(controller.getSnapshot().view.id,key);
+  assert.equal(controller.getSnapshot().drafts[id].value.port,'29990');
+  assert.equal(controller.getSnapshot().drafts[key].value.port,'22123');
+  assert.equal(api.data.models.find(m=>m.id===id).enabled,false);
+  assert.match(strings(view()),/未启动任何进程/);
+});
+
+test('new RPC plan selects local weights and workers, survives node navigation, then opens the independent distributed profile', async t=>{
+  const {controller,id,key,view,by,field,act,change,calls}=await instanceWorkspace(t);
+  tab(view,'ninfer-tab-deployments');await flush();by('data-new-deployment',true).props.onClick();
+  assert.ok(by('data-instance-variant','fixed'));change(field('id'),id);
+  assert.equal(field('engineRuntimeId').props.value,'llama');
+  assert.equal(await act('preview'),false);assert.match(strings(view()),/至少选择一个/);
+  assert.equal(by('data-instance-node','gone').props.disabled,true);
+  assert(!elements(view(),node=>node.props['data-instance-node']==='missing').length);
+  change(by('data-instance-node','peer'),true);change(by('data-instance-split',true),'1,1');
+  change(field('name'),'Two hosts');
+  element(view(),n=>n.type==='button' && strings(n)==='管理节点与设备').props.onClick();
+  assert.equal(controller.getSnapshot().view.section,'nodes');
+  by('data-multi-section','plans').props.onClick();await flush();
+  assert.equal(field('name').props.value,'Two hosts');assert.equal(by('data-instance-node','peer').props.checked,true);
+  assert.equal(calls().length,0);assert.equal(await act('preview'),true);
+  assert.match(strings(by('data-instance-preview',key)),/Worker.*--tensor-split 1,1.*fixture reviewed/);
+  assert.match(strings(by('data-instance-preview',key)),/\/local\/current\.gguf/);
+  assert.doesNotMatch(strings(by('data-instance-mode','rpc')),/\/legacy\/original/);
+  assert.equal(await act('save'),true);await flush();
+  assert.deepEqual(calls().map(c=>c.action),['preview-copy','copy']);
+  assert.deepEqual(calls()[1].rpcNodeIds,['peer']);assert.equal(calls()[1].port,22123);
+  assert.equal(controller.getSnapshot().view.focusId,key);
+  const card=by('data-deployment-id',key);assert.match(strings(card),/协调器权重/);
+  element(card,n=>n.type==='button'&&strings(n)==='编辑权重与参数').props.onClick();
+  assert.ok(by('id','ninfer-option-ctx-size'));
+  tab(view,'ninfer-tab-parameters');assert(!elements(view(),n=>n.props['data-model-id']===key).length);
+  assert.ok(by('data-model-id',id));
+});
+
+test('new deployment can open a protected template as a separate tuning draft, never submit a launch',async t=>{
+  const {controller,view,by,calls}=await instanceWorkspace(t);
+  tab(view,'ninfer-tab-deployments');await flush();by('data-new-deployment',true).props.onClick();
+  await by('data-instance-variant','fixed').props.onClick();await flush();
+  assert.equal(controller.getSnapshot().view.focusId,'fixed');
+  assert.ok(by('data-variant-editor','fixed'));assert.equal(controller.getSnapshot().instanceForm,null);
+  assert.deepEqual(calls(),[{action:'options',id:'fixed'}]);
+});
+
+test('changing a multi-GPU source to one card requires acknowledging the split; GPU offload cannot be silently dropped',async t=>{
+  const {api,id,controller,view,by,field,act,change,calls}=await instanceWorkspace(t);
+  const saved=api.data.models.find(row=>row.id===id);
+  Object.assign(saved,{deviceBinding:cudaBinding(cudaA,cudaB),options:{'tensor-split':'1,1','n-gpu-layers':999}});
+  await controller.refresh(true);assert(controller.openInstance(false,id));
+  assert.equal(by('data-instance-split',true).props.value,'1,1');
+  change(by('data-gpu-uuid',cudaA),false);
+  assert.equal(await act('preview'),false);assert.equal(calls().length,0);
+  by('data-reset-split',true).props.onClick();assert.equal(await act('preview'),true);
+  assert.equal(calls()[0].tensorSplit,'');assert.deepEqual(calls()[0].deviceBinding,cudaBinding(cudaB));
+  assert.equal(saved.options['tensor-split'],'1,1');act('cancel');
+  Object.assign(saved,{deviceBinding:null,options:{device:'none','n-gpu-layers':0}});
+  await controller.refresh(true);assert(controller.openInstance(false,id));
+  change(field('enableOffload'),true);assert.equal(await act('preview'),false);
+  assert.match(strings(view()),/请手动选择本机 GPU/);assert.equal(calls().length,1);
+  change(by('data-gpu-mode',true),'manual');change(by('data-gpu-uuid',cudaA),true);
+  assert.equal(await act('preview'),true);assert.equal(calls()[1].enableOffload,true);
+  assert.deepEqual(calls()[1].deviceBinding,cudaBinding(cudaA));
+});
+
+async function rpcTuningFixture(t) {
+  const data=localinferFixture(), {webcrypto}=await import('node:crypto');
+  data.revision=19;
+  data.schemas.llamacpp=JSON.parse(await readFile(new URL('../lib/llama-schema.json',import.meta.url),'utf8'));
+  const source=data.models.find(row=>row.engineType==='llamacpp');
+  Object.assign(source,{id:'private-host.internal',name:'private profile',modelPath:'/private/model.gguf',artifactPath:'/private/model.gguf',
+    options:{parallel:2,'cache-type-k':'q8_0','flash-attn':'off','api-key':'private','tensor-split':'1,1'},
+    deviceBinding:{type:'cuda',uuids:['GPU-private']},env:{TOKEN:'private'},extraArgs:['--private'],
+    rpcNodeIds:['worker'],launchPreference:{identity:'a'.repeat(64)}});
+  data.models.push({...source,id:'second',name:'Another',modelPath:'/private/second.gguf',artifactPath:'/private/second.gguf'});
+  Object.assign(data.runtimes[0],{flags:['rpc','ctx-size','top-p','parallel','cache-type-k','flash-attn','tensor-split'],capabilities:{rpc:true}});
+  data.nodes=[{id:'worker',rpcEndpoint:'private-host.internal:9100'}];
+  const api=backend(data), {exports}=load({crypto:webcrypto,TextEncoder}), controller=exports.createController(api.runtime);
+  t.after(()=>controller.dispose());
+  await controller.refresh();
+  const entry=()=>controller.getSnapshot().instanceForm;
+  assert.equal(controller.openInstance(true,source.id),true);
+  controller.editInstance({name:'private plan',port:'9999',enableOffload:true,options:{'ctx-size':'8192','top-p':'0'},tensorSplit:'1, 0.5'});
+  const exported=await controller.rpcTuning(entry());
+  return {api,controller,entry,exported,preset:JSON.parse(exported)};
+}
+
+test('RPC tuning JSON is private, applies atomically to a blank plan, and cannot submit without reselecting workers',async t=>{
+  const {api,controller,entry,exported,preset}=await rpcTuningFixture(t);
+  assert.doesNotMatch(exported,/private|\.gguf|:9100|9999|GPU-|worker|api-key|TOKEN|--/);
+  assert.deepEqual(Object.keys(preset),['schema','revision','source','options','tensorSplit']);
+  assert.deepEqual(preset.options,{parallel:2,'ctx-size':8192,'top-p':0,'flash-attn':'off','cache-type-k':'q8_0'});
+  assert.equal(preset.tensorSplit,'1,0.5');
+  controller.closeInstance(); controller.openInstance(true);
+  const before=entry(), calls=api.calls.length, changes=[];
+  const proposal=await controller.rpcTuning(before,exported);
+  assert.equal(entry(),before); assert.equal(before.draft.id,'');
+  const unsubscribe=controller.subscribe(()=>changes.push(entry().draft));
+  proposal.apply(); unsubscribe();
+  assert.equal(changes.length,1);
+  const draft=entry().draft;
+  assert.equal(draft.id,'private-host.internal'); assert.deepEqual(json(draft.options),preset.options);
+  assert.equal(draft.deviceBinding,null); assert.equal(draft.rpcNodeIds.length,0);
+  assert.equal(draft.enableOffload,false); assert.equal(draft.port,''); assert.equal(entry().preview,null);
+  assert.throws(()=>proposal.apply());
+  assert.equal(await controller.submitInstance(entry(),true),false);
+  assert.equal(await controller.submitInstance(entry(),false),false);
+  assert.equal(api.calls.length,calls);
+  controller.editInstance({rpcNodeIds:['worker']});
+  api.handlers.set('/models',body=>reply({...body,id:'copy',engineType:'llamacpp',port:9200,revision:19,ok:true,preview:true,warnings:[]}));
+  assert.equal(await controller.submitInstance(entry(),false),true);
+  assert.equal(api.calls.at(-1).body.action,'preview-copy');
+  assert.deepEqual(api.calls.at(-1).body.options,preset.options);
+  assert.equal(api.calls.filter(row=>row.body?.action==='copy').length,0);
+});
+
+test('RPC tuning rejects malformed, extra, stale and untrusted inputs, and remaps only to the selected local GGUF',async t=>{
+  const {api,controller,entry,exported,preset}=await rpcTuningFixture(t);
+  controller.editInstance({id:'second'});
+  const before=entry(), inspect=text=>controller.rpcTuning(before,text);
+  for (const value of ['not JSON','{}',' '.repeat(8200)+exported,exported.replace('"revision"','"revision":1,"revision"'),
+    ...[{schema:'localinfer.deployment-tuning/v1'},{revision:18},{source:'a'.repeat(64)},{port:9999},{env:{}},{deviceBinding:null},
+      {rpcNodeIds:['worker']},{engineRuntimeId:'other'},{modelPath:'/private.gguf'},{extraArgs:['--x']},
+      ...['1e3,1','0,1','1,','1','1,2\n','127.0.0.1',{},'1,'.repeat(257)+'1'].map(tensorSplit=>({tensorSplit})),
+      ...[null,[],{parallel:0},{parallel:1.5},{parallel:'2'},{'top-p':2},{'ctx-size':[]},{'flash-attn':'https://private.invalid'},
+        {'cache-type-k':'private'},{rpc:'private:9100'},{threads:1},{constructor:1}].map(options=>({options}))]
+      .map(patch=>JSON.stringify({...preset,...patch}))]) await assert.rejects(inspect(value),error=>!error.message.includes('private'));
+  assert.equal(entry(),before);
+  const remap=await inspect(exported);
+  assert.equal(remap.original.id,'private-host.internal'); assert.equal(remap.target.id,'second');
+  remap.apply(); assert.equal(entry().draft.id,'second'); assert.equal(entry().draft.deviceBinding,null);
+  const stale=await controller.rpcTuning(entry(),exported);
+  controller.editInstance({name:'do not replace'});
+  assert.throws(()=>stale.apply()); assert.equal(entry().draft.name,'do not replace');
+  const rebound=await controller.rpcTuning(entry(),exported);
+  api.data.models.find(row=>row.id==='private-host.internal').name='different';
+  await controller.refresh(true);
+  assert.throws(()=>rebound.apply()); await assert.rejects(controller.rpcTuning(entry(),exported));
+  api.data.models.find(row=>row.id==='private-host.internal').name='private profile';
+  await controller.refresh(true);
+  const changed=await controller.rpcTuning(entry(),exported);
+  api.data.revision++; await controller.refresh(true);
+  assert.throws(()=>changed.apply()); await assert.rejects(controller.rpcTuning(entry(),exported));
+  controller.editInstance({tensorSplit:'1,-1'});
+  await assert.rejects(controller.rpcTuning(entry()));
+  controller.closeInstance(); controller.openInstance(false,'second');
+  await assert.rejects(controller.rpcTuning(entry(),exported));
+  assert.equal(api.calls.some(row=>row.body),false);
+});
+
+test('SSH RPC device controls require negotiated UUIDs and show reported launch configuration only', async t => {
+  const uuid = 'GPU-aaaaaaaa-0000-0000-0000-000000000001';
+  const data = fixture(), gpu = { index: 3, vendor: 'nvidia', name: 'Fixture', uuid };
+  data.nodes = [{ id: 'peer', name: 'Peer', kind: 'ssh', enabled: true, rpcEndpoint: 'peer:50050',
+    capabilities: { rpcManagedLifecycle: true }, rpcCudaDevices: [gpu], rpcWorker: { status: 'stopped' }, health: { status: 'healthy' } }];
+  const { controller, api, exports, render, React } = setup(data);
+  t.after(() => controller.dispose());
+  await controller.refresh(); controller.navigate('deployments', 'nodes');
+  const card = () => element(render(React.createElement(exports.Studio, { controller })), n => n.props.className === 'ninfer-node-card');
+  const picker = n => n.props['aria-label'] === 'RPC 远端 GPU 绑定';
+  const start = () => element(card(), n => n.type === 'button' && strings(n) === '启动 RPC');
+  assert.equal(elements(card(), picker).length, 0);
+  element(card(), n => n.props['aria-label'] === 'RPC 工作设备').props.onChange({ target: { value: 'Vulkan0' } });
+  await start().props.onClick();
+  assert.deepEqual(api.calls.filter(c => c.path === '/nodes').at(-1).body, { action: 'rpc-start', id: 'peer', device: 'Vulkan0' });
+  const peer = api.data.nodes[0]; peer.capabilities.rpcCudaUuid = true; await controller.refresh();
+  assert.match(strings(element(card(), picker)), /#3 Fixture/);
+  element(card(), picker).props.onChange({ target: { value: uuid } });
+  await start().props.onClick();
+  assert.deepEqual(api.calls.filter(c => c.path === '/nodes').at(-1).body, { action: 'rpc-start', id: 'peer', device: uuid });
+  peer.rpcCudaDevices = []; await controller.refresh();
+  assert.equal(start().props.disabled, true, 'a missing UUID must not become auto');
+  peer.rpcWorker = { status: 'running', device: null }; await controller.refresh();
+  assert.match(strings(card()), /设备未确认/); assert.ok(!strings(card()).includes(uuid));
+  peer.rpcWorker.device = uuid; await controller.refresh();
+  assert.ok(strings(card()).includes('启动配置：' + uuid + ' → CUDA0'));
+});
+
+function versionedDeviceModel(t, queued = false) {
+  const { api, controller } = queued ? liveClient(t) : setup(cudaClientFixture());
+  if (!queued) t.after(() => controller.dispose());
+  const model = api.data.models[0], id = model.id;
+  model.launchScript = 'ninfer';
+  api.data.revision = 7;
+  const changed = () => reply({ error: { code: 'MODEL_CONFIG_CHANGED', message: 'configuration changed' } }, 409);
+  api.handlers.set('/configure', body => {
+    if (body.expectedRevision !== api.data.revision) return changed();
+    Object.assign(model, body.patch);
+    return reply({ ok: true, revision: ++api.data.revision });
+  });
+  api.handlers.set(queued ? '/operations' : '/start', body => {
+    if (body.expectedRevision !== api.data.revision) return changed();
+    return reply(queued ? { job: { ...body, jobId: 'gpu-job', status: 'queued' } } : { ok: true });
+  });
+  const posts = path => api.calls.filter(call => call.path === path && call.method === 'POST').map(call => call.body);
+  return { api, controller, id, model, posts, draft: () => controller.getSnapshot().drafts[id] };
+}
+
+test('local GPU saves reject both unseen and refreshed binding changes without losing the edited form', async t => {
+  const { api, controller, id, model, posts, draft } = versionedDeviceModel(t);
+  await controller.refresh();
+  controller.edit(id, { port: '9421' });
+  model.deviceBinding = cudaBinding(cudaB); api.data.revision++;
+  assert.equal(await controller.startModel(id), false);
+  assert.equal(posts('/configure')[0].expectedRevision, 7);
+  assert.equal(Object.hasOwn(posts('/configure')[0].patch, 'deviceBinding'), false);
+  await controller.refresh(true);
+  assert.equal(draft().conflict, true);
+  assert.equal(await controller.save(id), false);
+  assert.match(controller.getSnapshot().error, /GPU 绑定/);
+  assert.equal(draft().value.port, '9421');
+  controller.edit(id, { deviceBinding: cudaBinding(cudaA) });
+  assert.equal(await controller.startModel(id), false);
+  assert.equal(posts('/configure').length, 1);
+  assert.equal(posts('/start').length, 0);
+  assert.deepEqual(model.deviceBinding, cudaBinding(cudaB));
+  controller.discard(id);
+  controller.edit(id, { deviceBinding: null });
+  assert.equal(await controller.startModel(id), true);
+  assert.equal(posts('/configure')[1].expectedRevision, 8);
+  assert.equal(posts('/configure')[1].patch.deviceBinding, null);
+  assert.deepEqual(posts('/start'), [{ id, expectedRevision: 9 }]);
+});
+
+test('queued saves adopt a new GPU before deferred refresh and ignore a pre-save catalog arriving late', async t => {
+  const { api, controller, id, posts, draft } = versionedDeviceModel(t, true);
+  await controller.refresh();
+  const old = json(api.data);
+  let release;
+  api.handlers.set('/status', () => new Promise(resolve => { release = () => resolve(reply(old)); }));
+  const poll = controller.refresh(true);
+  controller.edit(id, { deviceBinding: cudaBinding(cudaB, cudaA) });
+  assert.equal(await controller.save(id), true);
+  release(); await poll;
+  api.handlers.delete('/status');
+  assert.deepEqual(json(draft().base.deviceBinding), cudaBinding(cudaB, cudaA));
+  controller.edit(id, { port: '9511' });
+  assert.equal(await controller.save(id), true);
+  assert.deepEqual(json(draft().value.deviceBinding), cudaBinding(cudaB, cudaA));
+  controller.edit(id, { port: '9512' });
+  assert.equal(await controller.startModel(id), true);
+  assert.deepEqual(posts('/configure').map(body => body.expectedRevision), [7, 8, 9]);
+  assert.deepEqual(posts('/configure')[0].patch.deviceBinding, cudaBinding(cudaB, cudaA));
+  assert.ok(posts('/configure').slice(1).every(body => !Object.hasOwn(body.patch, 'deviceBinding')));
+  assert.equal(posts('/operations')[0].expectedRevision, 10);
+  assert.deepEqual(posts('/operations')[0].params, {});
+});
+
+test('manual script and lane starts retain the reviewed GPU and chain the acknowledged version', async t => {
+  const { api, controller, id, model, posts } = versionedDeviceModel(t);
+  await controller.refresh();
+  api.handlers.set('/launch', body => reply({ script: body.script || 'ninfer', patch: { options: { threads: 16 } } }));
+  controller.editLaunchScript(id, 'ninfer --threads 12');
+  model.deviceBinding = cudaBinding(cudaA); api.data.revision++;
+  await controller.refresh();
+  assert.equal(await controller.startModel(id), false);
+  assert.equal(posts('/start').length, 0);
+  assert.equal(await controller.regenerateLaunch(id), true);
+  controller.edit(id, { laneContexts: [8192] });
+  controller.editLaunchScript(id, 'ninfer --threads 16');
+  assert.equal(await controller.startModel(id), true);
+  assert.deepEqual(posts('/configure'), [{ id, patch: { laneContexts: [8192] }, expectedRevision: 8 }]);
+  assert.equal(posts('/start')[0].expectedRevision, 9);
+  assert.deepEqual(posts('/start')[0].patch.deviceBinding, cudaBinding(cudaA));
+  model.deviceBinding = cudaBinding(cudaB); api.data.revision++;
+  await controller.refresh();
+  assert.equal(await controller.startModel(id), false);
+  assert.equal(posts('/start').length, 1);
+});
+
+test('clean local starts are versioned and named snapshots keep the full device choice', async t => {
+  const { api, controller, id, model, posts } = versionedDeviceModel(t);
+  await controller.refresh();
+  model.deviceBinding = cudaBinding(cudaB); api.data.revision++;
+  assert.equal(await controller.startModel(id), false);
+  assert.deepEqual(posts('/start'), [{ id, expectedRevision: 7 }]);
+  await controller.refresh();
+  const preset = { name: 'B', updatedAt: '2026-12-19T02:03:04.000Z' };
+  api.handlers.set('/launch', body => {
+    if (body.action === 'start-preset') return reply({ ok: true, id, status: 'starting' });
+    model.launchPresets = [preset]; api.data.revision++;
+    return reply({ script: 'ninfer', presets: [preset] });
+  });
+  assert.equal(await controller.saveLaunchPreset(id, preset.name), true);
+  assert.deepEqual(posts('/launch')[0].patch.deviceBinding, cudaBinding(cudaB));
+  model.launchPreference = { identity: 'local', last: { mode: 'preset', ...preset } };
+  await controller.refresh();
+  assert.equal(await controller.startModel(id), true);
+  assert.deepEqual(posts('/launch')[1], { id, action: 'start-preset', ...preset, expectedRevision: 9 });
+});
+
+test('a versioned save-and-start never drops its guard after an incomplete configure acknowledgement', async t => {
+  const { api, controller, id, posts } = versionedDeviceModel(t, true);
+  await controller.refresh();
+  controller.edit(id, { deviceBinding: cudaBinding(cudaA) });
+  api.handlers.set('/configure', () => reply({ ok: true }));
+  assert.equal(await controller.startModel(id), false);
+  assert.equal(posts('/configure')[0].expectedRevision, 7);
+  assert.equal(posts('/operations').length, 0);
+  assert.match(controller.getSnapshot().error, /刷新/);
+});
+
+test('a GPU rebind during script parsing cannot authorize a queued launch with the fresh catalog token', async t => {
+  const { api, controller, model, id, posts } = versionedDeviceModel(t, true);
+  await controller.refresh();
+  controller.editLaunchScript(id, 'ninfer --threads 16');
+  api.handlers.set('/launch', async body => {
+    model.deviceBinding = cudaBinding(cudaA); api.data.revision++;
+    await controller.refresh(true);
+    return reply({ script: body.script, patch: { options: { threads: 16 } } });
+  });
+  assert.equal(await controller.startModel(id), false);
+  assert.equal(posts('/launch')[0].patch.deviceBinding, null);
+  assert.equal(posts('/operations').length, 0);
+  assert.equal(posts('/configure').length, 0);
+  assert.deepEqual(model.deviceBinding, cudaBinding(cudaA));
+});
+
+async function handoffWorkspace(t) {
+  const f=await instanceWorkspace(t),{api,id,controller}=f;
+  const model=api.data.models.find(row=>row.id===id);
+  api.data.schemas.llamacpp.push(...['temp','temperature','gpu-layers'].map(key=>({key,type:'number'})),{key:'reasoning-effort',type:'string'});
+  Object.assign(model,{launchAuto:true,defaultReasoningEffort:'',reasoningEfforts:[{id:'none'}]});
+  const common={engineType:'llamacpp',options:{temperature:0.6,'gpu-layers':20,'reasoning-effort':'high'}};
+  const receipt={revision:17,expiresAt:1700000900000};
+  api.data.handoff={deploy:true,maintain:true,items:[
+    {...receipt,id:'deploy-key',kind:'deploy',draft:{...common,engineRuntimeId:'llama',modelPath:'/local/proposal.gguf',name:'Demo',port:20050}},
+    {...receipt,id:'maintain-key',kind:'maintain',draft:{...common,id}},
+  ]};
+  api.handlers.set('/handoffs',body=>{
+    api.data.handoff.items=api.data.handoff.items.filter(row=>row.id!==body.id);
+    return reply({ok:true,...body});
+  });
+  await controller.refresh(true);
+  const take=kind=>f.by('data-handoff-take',kind+'-key').props.onClick();
+  return {...f,take,model};
+}
+
+test('deployment handoff fills a normal import, retaining runtime, aliases and reasoning; only a separate submit registers it',async t=>{
+  const {api,view,by,take,calls,controller}=await handoffWorkspace(t);
+  assert.equal(by('data-handoff-open',true).props['aria-expanded'],true);
+  assert.match(strings(by('data-handoff-draft','deploy-key')),/proposal\.gguf/);
+  assert.deepEqual(calls(),[]);
+  assert.equal(await take('deploy'),true);
+  assert.deepEqual(calls(),[{action:'take',id:'deploy-key',revision:17}]);
+  assert.equal(by('name','importModelPath').props.value,'/local/proposal.gguf');
+  assert.equal(by('id','ninfer-path-importPort').props.value,'20050');
+  assert.equal(by('id','localinfer-import-runtime').props.value,'llama');
+  assert.equal(by('id',launchProfileField).props.value,'engine-default');
+  api.handlers.set('/models',({action,model})=>{
+    assert.equal(action,'create');assert(!('fromHandoff' in model));
+    api.data.models.push({...model,id:'new-model',launchAuto:true,status:'stopped'});api.data.revision++;
+    return reply({ok:true,id:'new-model'});
+  });
+  await element(view(),el=>el.type==='form'&&el.props['aria-label']==='导入本地推理模型').props.onSubmit({preventDefault(){}});
+  assert.equal(calls().length,2);
+  const {model}=calls()[1];
+  assert.equal(model.defaultReasoningEffort,'high');
+  assert.deepEqual(model.options,{temp:0.6,'n-gpu-layers':20,'reasoning-effort':'high'});
+  assert.equal(Object.values(controller.getSnapshot().presetChoices).at(-1).choice.mode,'manual');
+});
+
+test('maintenance handoff stages only a manual option delta and leaves registration and saved choice alone',async t=>{
+  const {id,take,controller,calls,model,view}=await handoffWorkspace(t);
+  const original=json(model);
+  assert.equal(await take('maintain'),true);
+  const state=controller.getSnapshot(), {value,base}=state.drafts[id];
+  assert.equal(state.view.id,id);assert.equal(state.view.section,'parameters');
+  assert.deepEqual(json(value.options),{...base.options,temp:0.6,'n-gpu-layers':20,'reasoning-effort':'high'});
+  assert.equal(value.defaultReasoningEffort,'high');assert.deepEqual(JSON.parse(value.reasoningEffortsText),[{id:'none'},{id:'high'}]);
+  assert.equal(value.envText,base.envText);assert.deepEqual(model,original);
+  assert.match(strings(view()),/已填入手动参数草稿/);
+  assert.equal(Object.values(state.presetChoices).at(-1).choice.mode,'manual');
+  assert.deepEqual(calls(),[{action:'take',id:'maintain-key',revision:17}]);
+  controller.discard(id);assert.deepEqual(json(controller.getSnapshot().drafts[id].value),json(base));
+});
+
+test('handoff never overrides edits, a hidden backend, stale selection or a navigation during review',async t=>{
+  const {id,controller,by,api,take,view,calls}=await handoffWorkspace(t);
+  const old=by('data-handoff-take','deploy-key');
+  controller.edit(id,{port:'23456'});
+  assert.equal(by('data-handoff-take','maintain-key').props.disabled,true);
+  assert.equal(await take('maintain'),false);
+  assert.equal(controller.getSnapshot().drafts[id].value.port,'23456');
+  api.data.settings.hiddenBackends=['llamacpp']; await controller.refresh(true);
+  assert.equal(await old.props.onClick(),false);assert.equal(await take('deploy'),false);
+  api.data.settings.hiddenBackends=[];await controller.refresh(true);
+  assert.equal(calls().length,0);
+  assert.equal(await by('data-handoff-dismiss','maintain-key').props.onClick(),true);
+  let finish;
+  api.handlers.set('/handoffs',body=>new Promise(resolve=>{finish=()=>resolve(reply({...body,ok:true}));}));
+  const pending=take('deploy');controller.navigate('hardware');finish();assert.equal(await pending,false);
+  controller.navigate('parameters','models');
+  assert.equal(elements(view(),el=>el.props.name==='importModelPath').length,0);
+  assert.deepEqual(calls().map(row=>row.action),['dismiss','take']);
+  api.data.handoff={deploy:false,maintain:false,items:[]};await controller.refresh(true);
+  assert.equal(elements(view(),el=>el.props['data-handoff-open']).length,0);
 });

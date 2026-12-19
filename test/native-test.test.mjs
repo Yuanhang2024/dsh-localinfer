@@ -70,7 +70,12 @@ function childFixture({loaded=true,allowed=true,stopReason='completed',route='lo
     llm:{listProviders:()=>[{id:'localinfer',name:'LocalInfer'}],resolveCallConfig:async config=>config},
     subagentModelSelection:{current:()=>({enabled:true,allowedModels:allowed?[{provider:'localinfer',model:'bound'}]:[]})},
     agents:{async create(options){created.push(options);parent.id=options.sessionId;parent.session.header.id=options.sessionId;options.setup(parent.ctx,parent);return{agent:parent,async dispose(){disposed.push('parent');if(cleanupError)throw new Error('cleanup fixture')}}},get:()=>child},
-    subagents:{async startActivation(spec){activations.push(spec);child.session.header.parentSession=spec.request.parent.id;events.emit('agent/created',{agent:child});abort?.();return{childId:'actual-fixture-child',result:Promise.resolve({output:[{type:'text',text:'LOCAL_OK'}],stopReason}),async dispose(){disposed.push('child')}}}},
+    subagents:{async startActivation(spec){
+      assert.equal(spec.parent,parent);assert.equal(Object.hasOwn(spec,'request'),false)
+      activations.push(spec);child.session.header.parentSession=spec.parent.id
+      events.emit('agent/created',{agent:child});abort?.()
+      return{childId:'actual-fixture-child',result:Promise.resolve({output:[{type:'text',text:'LOCAL_OK'}],stopReason}),async dispose(){disposed.push('child')}}
+    }},
   }
   const ctx={get:name=>services[name],on(name,handler){events.on(name,handler);return()=>events.off(name,handler)}}
   const manager={store:{root:'/isolated/test'},loadedCatalog:()=>loaded?[{id:'bound',name:'Bound',engineType:'llamacpp',status:'running',reasoningMode:'none'}]:[],entry:()=>state,log(){}}
@@ -84,9 +89,21 @@ test('bounded native child helper uses an idle local parent and real activation 
   assert.equal(result.request.provider,'localinfer');assert.equal(result.childSessionId,'actual-fixture-child')
   assert.equal(f.created[0].agentOptions.provider,'localinfer')
   assert.equal(f.activations[0].provider,'spawn');assert.equal(f.activations[0].delivery,'caller')
-  assert.equal(f.activations[0].request.maxDepth,1);assert.equal(f.activations[0].request.agentOptions.maxTokens,32)
+  assert.equal(f.activations[0].maxDepth,1);assert.equal(f.activations[0].agentOptions.maxTokens,32)
+  assert.equal(f.activations[0].cwd,'/isolated/test');assert.deepEqual(f.activations[0].prompt,[{type:'text',text:'Reply LOCAL_OK'}])
+  assert.equal(f.activations[0].agentOptions.reasoningEffort,undefined)
   assert.deepEqual(f.disposed,['child','parent']);assert.equal(f.events.listenerCount('agent/created'),0)
   assert.deepEqual(f.masks,[{allow:[]},{allow:[]}])
+})
+
+test('bounded child uses the loaded direct reply setting only for the probe',async()=>{
+  const f=childFixture()
+  const model={id:'bound',engineType:'tensorfold',status:'running',reasoningMode:'engine',reasoningEfforts:[{id:'none'},{id:'high'}],defaultReasoningEffort:'high'}
+  f.manager.loadedCatalog=()=>[model]
+  await runNativeSubagentTest(f.ctx,f.manager,{id:'bound',prompt:'Reply LOCAL_OK',maxTokens:128})
+  assert.equal(f.activations[0].agentOptions.reasoningEffort,'none')
+  assert.equal(f.activations[0].agentOptions.model,'bound')
+  assert.equal(model.defaultReasoningEffort,'high')
 })
 
 test('bounded child helper rejects unloaded or unallowed models and invalid budgets before creating a parent',async()=>{

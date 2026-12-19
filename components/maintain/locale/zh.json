@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LocalInfer · 反向交接 Skill",
+    "description": "让 AI 读取模型的脱敏摘要并建议调参。读取和交接需要启用主程序，不开放启停、删除或原始日志。"
+  }
+}

@@ -60,7 +60,8 @@ test('parse supported model links and strip sensitive or unrelated parameters', 
     'https://modelscope.cn/api/v1/models/Owner/Name/repo?Revision=v1&FilePath=q%2Fm.gguf')
   assert.equal(validateDownloadNetwork(), 'dual')
   assert.equal(validateDownloadNetwork('ipv6'), 'ipv6')
-  assert.throws(() => validateDownloadNetwork('ipv4'), { code: 'MODEL_DOWNLOAD_NETWORK' })
+  assert.equal(validateDownloadNetwork('ipv4'), 'ipv4')
+  assert.throws(() => validateDownloadNetwork('v4'), { code: 'MODEL_DOWNLOAD_NETWORK' })
   assert.throws(() => validateDownloadNetwork(null), { code: 'MODEL_DOWNLOAD_NETWORK' })
 })
 
@@ -105,6 +106,14 @@ test('pin every HTTPS hop, fall back across public families, and forward only sa
     assert.equal(options.headers.cookie, undefined)
     assert.equal(options.headers.authorization, undefined)
   }
+})
+
+test('an IPv4-only download rejects an IPv6-only redirect and private IPv4 addresses', async t => {
+  const { request } = mockNetwork(t, host => host === 'huggingface.co' ? [v6, v4] : [v6, { family: 4, address: '127.0.0.1' }], () => ({
+    status: 302, headers: { location: 'https://cdn-lfs.huggingface.co/path' },
+  }))
+  await assert.rejects(openModelDownload('https://huggingface.co/file', { network: 'ipv4' }), { code: 'MODEL_DOWNLOAD_IPV4_UNAVAILABLE' })
+  assert.deepEqual(request.calls.map(call => call.arguments[0].hostname), [v4.address])
 })
 
 test('strict IPv6 rejects transition and non-global addresses even on an official redirect', async t => {

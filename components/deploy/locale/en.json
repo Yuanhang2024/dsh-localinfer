@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "LocalInfer · Deployment skill",
+    "description": "Send a local deployment to the model library for review. The core receives drafts. Nothing is saved or started automatically."
+  }
+}

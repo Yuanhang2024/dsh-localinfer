@@ -444,7 +444,7 @@ async function smoke() {
   const hostModules = join(runtime, 'node_modules', '@deepseek-ai')
   const installAnchor = join(hostModules, 'dsh', 'package.json')
   const { boot, composeEntries, createRuntimeResolution, loadProfileDirectory, PluginPackages } = await import(pathToFileURL(join(hostModules, 'dsh-app-boot', 'lib', 'index.js')).href)
-  const { HostConnectionService } = await import(pathToFileURL(join(hostModules, 'dsh-client-connection', 'lib', 'index.js')).href)
+  const { HostConnectionService, ConnectionAuthentication } = await import(pathToFileURL(join(hostModules, 'dsh-client-connection', 'lib', 'index.js')).href)
   assert.equal(typeof HostConnectionService, 'function', 'The install smoke requires the Host Connection service.')
   const dir = join(profileHome, 'profiles', profileName)
   assert.equal(realpathSync(dir), dir)
@@ -458,6 +458,10 @@ async function smoke() {
     ...clientDependencies.map((name, index) => ({ id: `smoke-client-${index}`, name })),
   ] }]
   assert.deepEqual(composeEntries([patches]).find(row => row.id === 'localinfer-studio').config, {})
+  const hostModule = name => import(pathToFileURL(join(hostModules, name, 'lib', 'index.js')).href)
+  const { SkillRegistry } = await hostModule('dsh-skill')
+  const { ToolsService } = await hostModule('dsh-tools')
+  const nativeTools = await hostModule('dsh-tool-registry-native')
   const resolution = await createRuntimeResolution({ installAnchor, profile, home: profileHome })
   const rootConfig = join(dir, 'cordis.yml')
   writeFileSync(rootConfig, '[]\n', { flag: 'wx', mode: 0o600 })
@@ -540,6 +544,10 @@ async function smoke() {
         startedBundles: profile.layers.map(layer => layer.packageName), overlays: [], telemetryDisabledEnv: '1',
       })
       await host.plugin(PluginPackages, { resolution })
+      host.provide('systemPrompt', { tools() {} })
+      await host.plugin(SkillRegistry)
+      await host.plugin(ToolsService)
+      await host.plugin(nativeTools)
       host.provide('webServer', {
         host: loopback, protocol: 'http:',
         register(route) {
@@ -549,16 +557,21 @@ async function smoke() {
         },
       })
       // Use the Host's admission checks with a disposable browser session verifier.
-      new HostConnectionService(host, [], {
-        isAuthenticated(request) {
-          browserSessionChecks++
-          return request.headers.cookie === sessionCookie
-        },
-        authenticateApi() { return undefined },
-      })
+      const verified = request => { browserSessionChecks++; return request.headers.cookie === sessionCookie }
+      if (typeof HostConnectionService.prototype.admit === 'function') {
+        const auth = new ConnectionAuthentication(host)
+        const connection = new HostConnectionService(host, [])
+        auth.register({ authenticate: request => verified(request) ? connection.browserPeer : undefined })
+      } else new HostConnectionService(host, [], { isAuthenticated: verified, authenticateApi() { return undefined } })
     })
     assert(ctx.get('connection') instanceof HostConnectionService)
     assert.equal(ctx.get('llm'), undefined, 'The smoke must exercise management without the LLM service.')
+    for (const row of ctx.registry.values()) await Promise.all([...row.fibers].map(fiber => fiber.await()))
+    const skillNames = (await ctx.get('skills').list()).map(skill => skill.name)
+    assert.deepEqual(skillNames, ['localinfer-deploy','localinfer-maintain'])
+    const handoff = ctx.get('tools').get('localinfer_handoff')
+    const review = ctx.get('tools').get('localinfer_review')
+    assert(handoff && review)
     await verifyClient(ctx.get('clientModules'))
     const english = await request('GET', '/locale/en')
     assert.equal(english['工作区设置'], 'Workspace settings')
@@ -580,11 +593,35 @@ async function smoke() {
     assert.equal(deployment.configured, false)
     assert.equal(deployment.models.length, 0)
     const initial = await request('GET', '/status')
+    assert.deepEqual(initial.handoff, {deploy:true, maintain:true, items:[]})
+    assert.equal(JSON.parse(await review.execute({}, {signal:requestSignal()})).models.length, 0)
+    const proposedPath = join(scratch, 'local-model.gguf')
+    const proposal = await handoff.execute({engineType:'llamacpp',modelPath:proposedPath,options:{'ctx-size':8192}}, {signal:requestSignal()})
+    assert(!proposal.includes('local-model.gguf'))
+    const pending = (await request('GET', '/status?compact=1')).handoff.items
+    assert.equal(pending.length,1)
+    assert.equal(pending[0].draft.modelPath,proposedPath)
+    assert.equal(pending[0].id.slice(0,8),JSON.parse(proposal).reference)
+    const claim = {action:'take',id:pending[0].id,revision:initial.revision}
+    assert.equal((await request('POST','/handoffs',claim,{cookie:undefined,expectedStatus:401})).error.code,'OPERATOR_AUTH')
+    assert.equal((await request('POST','/handoffs',claim)).ok,true)
+    assert.equal((await request('POST','/handoffs',claim,{expectedStatus:409})).error.code,'HANDOFF_EXPIRED')
+    const afterClaim = await request('GET','/status')
+    assert.equal(afterClaim.handoff.items.length,0)
+    assert.equal(afterClaim.models.length,0)
+    assert.equal(afterClaim.revision,initial.revision)
     assert.equal(initial.models.length, 0)
     assert.equal(initial.runningCount, 0)
     assert.equal(initial.provider.registered, false)
     assert.equal(initial.gateway.port, gatewayPort)
     assert.equal(initial.gateway.host, loopback)
+    const snapshot = await request('GET', '/status/live')
+    assert.equal(snapshot.revision, initial.revision)
+    assert.deepEqual(snapshot.jobs, [])
+    assert.equal(snapshot.instance, initial.studioLive.instance)
+    assert(!('schemas' in snapshot) && !('logs' in snapshot))
+    assert.equal((await request('GET','/operations',undefined,{cookie:undefined,expectedStatus:401})).error.code,'OPERATOR_AUTH')
+    assert.equal((await request('GET','/events',undefined,{cookie:undefined,expectedStatus:401})).error.code,'OPERATOR_AUTH')
     assert.equal(initial.publishedApi.status, 'stopped')
     assert.equal(initial.publishedApi.supportsCors, true)
     assert.equal(initial.publishedApi.supportsPublicHostname, true)
@@ -602,6 +639,24 @@ async function smoke() {
     const invalidTLSCheck = await request('POST', '/published-api', tlsCheck, { expectedStatus: 400 })
     assert.equal(invalidTLSCheck.error.code, 'PUBLISHED_API_INVALID_TLS_FILES')
     assert.equal(initial.canDiscoverModelRoots, true)
+    assert.equal(initial.canDiscoverLocalApps, true)
+    const lmFixture = join(scratch, 'lm-studio-fixture')
+    const unslothFixture = join(scratch, 'unsloth-studio-fixture')
+    const lmModels = join(lmFixture, 'models')
+    const unslothModels = join(unslothFixture, 'models')
+    for (const dir of [lmModels, unslothModels]) mkdirSync(dir, { recursive: true, mode: 0o700 })
+    process.env.LMSTUDIO_HOME = lmFixture
+    process.env.UNSLOTH_STUDIO_HOME = unslothFixture
+    const deniedApps = await request('GET', '/local-apps', undefined, { cookie: undefined, expectedStatus: 401 })
+    assert.equal(deniedApps.error.code, 'OPERATOR_AUTH')
+    const { apps } = await request('GET', '/local-apps')
+    assert.deepEqual(apps.map(app => app.id), ['lm-studio', 'unsloth'])
+    assert(apps[0].modelRoots.includes(realpathSync.native(lmModels)))
+    assert(apps[1].modelRoots.includes(realpathSync.native(unslothModels)))
+    const missingAppRuntime = await request('POST', '/local-apps', {
+      action: 'import-runtime', source: 'unsloth', path: join(scratch, 'missing-llama-server'),
+    }, { expectedStatus: 409 })
+    assert.equal(missingAppRuntime.error.code, 'LOCAL_APP_RUNTIME_NOT_FOUND')
     const fixtureCache = join(scratch, 'xdg-cache', 'huggingface', 'hub')
     mkdirSync(fixtureCache, { recursive: true, mode: 0o700 })
     const gpt4allCache = process.platform === 'linux' ? join(scratch, 'xdg-data', 'nomic.ai', 'GPT4All') : null
@@ -756,6 +811,29 @@ async function smoke() {
     assert.equal(lookup.status, 200)
     assert.deepEqual(await lookup.json(), { id: modelId, object: 'model', created: 0, owned_by: 'localinfer', name: identity.name })
     if (endpoint) assert.equal(endpoint.calls.length, callsBeforeLookup, 'The catalog lookup contacted the upstream service.')
+    if (endpoint) {
+      const payload = {scope:'model',id:modelId,operation:'start',requestId:randomUUID(),params:{}}
+      const submit = () => request('POST','/operations',payload,{expectedStatus:202})
+      const {job} = await submit()
+      assert.equal(job.status,'queued'); assert.equal(job.requestId,payload.requestId)
+      assert.equal((await submit()).job.jobId,job.jobId)
+      const terminal = async () => {
+        const deadline = requestSignal(8000)
+        for (;;) {
+          const find = (await request('GET','/operations')).jobs.find(row => row.jobId === job.jobId)
+          assert(find)
+          if (!['queued','running'].includes(find.status)) return find
+          await delay(20,null,{signal:deadline})
+        }
+      }
+      const done = await terminal()
+      assert.equal(done.status,'succeeded',done.error?.message)
+      assert(!JSON.stringify(done).includes(endpoint.apiKey))
+      assert.deepEqual((await request('GET','/status/live')).activeModelIds,[modelId])
+      const lines = await request('GET',logsPath+'&delta=1')
+      assert.equal(lines.reset,true)
+      assert.deepEqual((await request('GET',logsPath+'&delta=1&after='+encodeURIComponent(lines.cursor))).logs,[])
+    }
     assert.equal((await request('POST', '/start', { id: modelId })).status, endpoint ? 'running' : 'starting')
     const active = await waitForModel(request, model => {
       if (model.processOwned && Number.isSafeInteger(model.pid) && model.pid > 0) child = { pid: model.pid, processBirth: model.processBirth }
@@ -839,7 +917,7 @@ async function smoke() {
       await assertPortClosed(loopback, modelPort)
     }
     summary = {
-      archiveSha256, platform: process.platform, architecture: process.arch,
+      archiveSha256, platform: process.platform, architecture: process.arch, skillNames, handoff:'owner-only, draft only',
       engine: endpoint ? 'external endpoint fixture' : 'llama.cpp CPU', client: 'loaded', initialModels: 0, model: modelId,
       operatorAuth: { service: 'HostConnectionService', missingSession: 401, crossOrigin: 403, nonLoopback: 403, legacyAuthorizationRequests },
       publicationRotation: { missingSession: 401, stopped: 409 },

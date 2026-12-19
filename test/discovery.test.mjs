@@ -9,6 +9,7 @@ const { default: NativeHmr } = await import('@deepseek-ai/dsh-hmr')
 const { SettingsForms } = await import('@deepseek-ai/dsh-settings')
 const { default: NativeSelectionSettings } = await import('@deepseek-ai/dsh-tool-subagent/model-selection-settings')
 const { Service } = await import('@deepseek-ai/cordis')
+const liveSelection = typeof NativeSelectionSettings.prototype.allowedRoutes === 'function'
 
 function fixtureManager() {
   const manager = new EventEmitter()
@@ -45,7 +46,7 @@ async function delegationFixture(t, { enabled = true, routes = [{ provider: 'loc
   ctx.tools = { register(definition) { definitions.set(definition.name, definition); return () => definitions.delete(definition.name) }, get: name => definitions.get(name) }
   services.set('tools', ctx.tools)
   const provider = { name: 'spawn', capabilities: { depthLimit: true, agentOptions: true }, inheritsParentContext: false }
-  ctx.subagents = { getProvider: name => name === 'spawn' ? provider : undefined, resolveMaxDepth: depth => depth, async startActivation(request) { activations.push(request); return { childId: 'cpu-fixture-child' } } }
+  ctx.subagents = { getProvider: name => name === 'spawn' ? provider : undefined, resolveMaxDepth: depth => depth, async startActivation(request) { activations.push(request); return { name: 'fixture-child', childId: 'cpu-fixture-child' } } }
   const events = new EventEmitter()
   ctx.on = (name, handler) => { events.on(name, handler); return () => events.off(name, handler) }
   ctx.fiber = { assertActive() {} }
@@ -53,40 +54,51 @@ async function delegationFixture(t, { enabled = true, routes = [{ provider: 'loc
   const selection = Object.create(NativeSelectionSettings.prototype)
   Object.defineProperties(selection, {
     ctx: { value: ctx },
-    config: { value: { enabled: { get: () => settings.enabled }, allowedModels: { get: () => settings.allowedModels } } },
+    config: { value: { enabled: { get: () => settings.enabled }, allowedModels: { get: () => settings.allowedModels }, defaultModel: { get: () => settings.defaultModel } } },
   })
   services.set('subagentModelSelection', selection)
-  await selection[Service.init]()
+  if (!liveSelection) await selection[Service.init]()
   await nativeSubagentTool.apply(ctx, { provider: 'spawn', modelSelection: enabled, modelDiscovery: enabled, maxDepth: 1 })
   const parent = { id: 'fixture-parent', options: { provider: 'paid-parent', model: 'not-called', reasoningEffort: 'max' }, session }
+  parent.model = { current: () => parent.options }
   for (const capture of events.listeners('agent/created')) await capture({ agent: parent })
   const exec = { agent: parent, signal: new AbortController().signal }
   return { manager, ...harness, session, settings, definitions, activations, exec }
 }
 
 test('read-only discovery exposes loaded exact routes without secrets or changing model state', async t => {
-  const { ctx, manager, services } = await delegationFixture(t)
+  const { ctx, manager, settings } = await delegationFixture(t)
   const snapshot = nativeModelDiscovery(ctx, manager)
   assert.equal(snapshot.provider.id, 'localinfer'); assert.equal(snapshot.provider.registered, true)
   assert.equal(snapshot.modelCount, 1)
   assert.equal(snapshot.models[0].backendId, 'vllm')
   assert.equal(snapshot.models[0].mainPicker, true); assert.equal(snapshot.models[0].subagentPicker, true)
   assert.equal(snapshot.models[0].allowedForNewSubagents, true)
-  assert.equal(snapshot.models[0].allowedForCurrentSubagents, null)
+  assert.equal(snapshot.models[0].allowedForCurrentSubagents, liveSelection ? true : null)
   assert.equal(snapshot.models[0].routes.find(route => route.provider === 'ninfer').advertised, true)
-  assert.equal(snapshot.subagentSelection.requiresFreshSession, true)
+  assert.equal(snapshot.subagentSelection.requiresFreshSession, !liveSelection)
+  assert.equal(snapshot.subagentSelection.settingsError, undefined)
   assert.doesNotMatch(JSON.stringify(snapshot), /must-not-leak|secret-endpoint|private-store/)
   snapshot.models[0].name = 'changed'; snapshot.subagentSelection.allowedModels[0].model = 'changed'
   assert.equal(nativeModelDiscovery(ctx, manager).models[0].name, 'Bound local model')
-  assert.equal(services.get('subagentModelSelection').current().allowedModels[0].model, 'bound')
+  assert.equal(settings.allowedModels[0].model, 'bound')
   manager.rows[0].status = 'stopped'
   assert.deepEqual(nativeModelDiscovery(ctx, manager).models, [])
 })
 
-test('calling Session policy is distinct from new-Session settings and reports allowed legacy routes', async t => {
+test('legacy Session policy is distinct from new-Session settings and reports allowed legacy routes', async t => {
   const session = sessionFor([{ type: 'subagent/model-selection-policy', data: { allowedModels: [{ provider: 'ninfer', model: 'bound' }] } }])
-  const { ctx, manager } = await delegationFixture(t, { session })
+  const { ctx, manager, services, settings } = await delegationFixture(t, { session })
+  // On a live-settings Host, supply the older two read surfaces to keep testing its contract.
+  if (liveSelection) {
+    services.set('subagentModelSelection', { current: () => settings })
+    services.set('sessionProjections', { stateOf(subject, key) {
+      assert.equal(key, 'subagentModelSelectionPolicy')
+      return subject.events[0].data.allowedModels
+    } })
+  }
   const snapshot = nativeModelDiscovery(ctx, manager, { session })
+  assert.equal(snapshot.subagentSelection.requiresFreshSession, true)
   assert.equal(snapshot.models[0].allowedForNewSubagents, true)
   assert.equal(snapshot.models[0].allowedForCurrentSubagents, false)
   assert.equal(snapshot.models[0].routes.find(route => route.provider === 'ninfer').allowedForCurrentSubagents, true)
@@ -111,13 +123,17 @@ test('actual installed native discovery and delegation schema forwards exact loc
   const delegate = definitions.get('subagent')
   assert.ok(delegate.parameters.properties.provider)
   assert.ok(delegate.parameters.properties.model)
-  assert.deepEqual(await delegate.execute({ description: 'Read isolated fixture', prompt: 'fixture only', provider: 'localinfer', model: 'bound' }, exec), { kind: 'activation', subagentId: 'cpu-fixture-child' })
+  const receipt = await delegate.execute({ description: 'Read isolated fixture', prompt: 'fixture only', provider: 'localinfer', model: 'bound' }, exec)
+  assert.deepEqual(receipt, delegate.parameters.properties.name ? { kind: 'activation', name: 'fixture-child' } : { kind: 'activation', subagentId: 'cpu-fixture-child' })
   assert.equal(activations.length, 1)
-  assert.deepEqual(activations[0].request.agentOptions, { provider: 'localinfer', model: 'bound' })
-  assert.equal(activations[0].request.parent, exec.agent)
+  const request = activations[0].request ?? activations[0]
+  const { reasoningEffort, ...route } = request.agentOptions
+  assert.equal(reasoningEffort, undefined)
+  assert.deepEqual(route, { provider: 'localinfer', model: 'bound' })
+  assert.equal(request.parent, exec.agent)
   // The real native tool and LLM preflight ran; activation is intercepted here,
   // so this evidence creates no child, paid request, GPU work, or model load.
-  await assert.rejects(delegate.execute({ description: 'Refused fixture route', prompt: 'fixture only', provider: 'localinfer', model: 'unallowed' }, exec), /not allowed for this Session/)
+  await assert.rejects(delegate.execute({ description: 'Refused fixture route', prompt: 'fixture only', provider: 'localinfer', model: 'unallowed' }, exec), liveSelection ? { code: 'MODEL_ROUTE_NOT_ALLOWED' } : /not allowed for this Session/)
   assert.equal(activations.length, 1)
 })
 
@@ -126,9 +142,45 @@ test('native disabled policy omits overrides and never silently enables child se
   assert.equal(definitions.has('list_subagent_models'), false)
   assert.equal(definitions.get('subagent').parameters.properties.provider, undefined)
   await assert.rejects(definitions.get('subagent').execute({ description: 'Refused fixture override', prompt: 'fixture only', provider: 'localinfer', model: 'bound' }, exec), /child model selection is disabled/)
-  const snapshot = nativeModelDiscovery(ctx, manager, { session: exec.agent.session })
+  const snapshot = nativeModelDiscovery(ctx, manager, { agent: exec.agent })
   assert.equal(snapshot.models[0].allowedForCurrentSubagents, false)
   assert.equal(snapshot.models[0].allowedForNewSubagents, false)
+})
+
+if (liveSelection) test('live settings ignore historical Session grants and invalid settings never fall back to them', async t => {
+  const session = sessionFor([{ type: 'subagent/model-selection-policy', data: { allowedModels: [{ provider: 'localinfer', model: 'bound' }] } }])
+  const routes = [{ provider: 'ninfer', model: 'bound' }]
+  const { ctx, manager, settings, services, definitions, exec } = await delegationFixture(t, { session, routes })
+  let projectionReads = 0
+  services.set('sessionProjections', { stateOf() { projectionReads++; return session.events[0].data.allowedModels } })
+  const snapshot = nativeModelDiscovery(ctx, manager, { session })
+  assert.equal(snapshot.models[0].allowedForCurrentSubagents, false)
+  assert.equal(snapshot.models[0].routes.find(route => route.provider === 'ninfer').allowedForCurrentSubagents, true)
+  assert.deepEqual(snapshot.subagentSelection.currentSessionAllowedModels, routes)
+  settings.allowedModels = []
+  await assert.rejects(definitions.get('list_subagent_models').execute({}, exec), { code: 'INVALID_MODEL_SELECTION_SETTINGS' })
+  const invalid = nativeModelDiscovery(ctx, manager, { session })
+  assert.match(invalid.subagentSelection.settingsError, /at least one allowed model/)
+  assert.equal(invalid.models[0].allowedForNewSubagents, null)
+  assert.equal(invalid.models[0].allowedForCurrentSubagents, null)
+  assert.equal(projectionReads, 0)
+})
+
+if (liveSelection) test('disabling live selection limits the calling tool to the current parent route', async t => {
+  const { ctx, manager, settings, definitions, exec, activations } = await delegationFixture(t)
+  await registerModelDiscovery(ctx, manager)
+  settings.enabled = false
+  settings.allowedModels = []
+  exec.agent.model.current = () => ({ provider: 'ninfer', model: 'bound', reasoningEffort: 'max' })
+  const snapshot = JSON.parse(await definitions.get('localinfer_models').execute({}, exec))
+  assert.equal(snapshot.subagentSelection.enabled, false)
+  assert.deepEqual(snapshot.subagentSelection.currentSessionAllowedModels, [{ provider: 'ninfer', model: 'bound' }])
+  assert.equal(snapshot.models[0].allowedForCurrentSubagents, false)
+  assert.equal(snapshot.models[0].routes.find(route => route.provider === 'ninfer').allowedForCurrentSubagents, true)
+  assert.equal(nativeModelDiscovery(ctx, manager).models[0].allowedForNewSubagents, false)
+  assert.match(await definitions.get('list_subagent_models').execute({ provider: 'ninfer' }, exec), /ninfer\/bound/)
+  await assert.rejects(definitions.get('subagent').execute({ description: 'Refused fixture route', prompt: 'fixture only', provider: 'localinfer', model: 'bound' }, exec), { code: 'MODEL_ROUTE_NOT_ALLOWED' })
+  assert.equal(activations.length, 0)
 })
 
 test('localinfer discovery refreshes endpoint liveness before exposing a loaded route', async t => {
@@ -285,11 +337,19 @@ test('an empty loaded catalog preserves synchronization failure until a loaded r
   assert.ok(descriptor.value.allowedModels.some(route => route.provider === 'localinfer' && route.model === 'bound'))
 })
 
-test('actual native policy preserves the first captured route list after settings change', async t => {
-  const { settings, session, ctx, manager } = await delegationFixture(t)
+test('discovery follows the installed native policy after a settings change in an open Session', async t => {
+  const { settings, session, ctx, manager, definitions, exec } = await delegationFixture(t)
   settings.allowedModels = [{ provider: 'localinfer', model: 'different' }]
   const snapshot = nativeModelDiscovery(ctx, manager, { session })
   assert.equal(snapshot.models[0].allowedForNewSubagents, false)
-  assert.equal(snapshot.models[0].allowedForCurrentSubagents, true)
-  assert.deepEqual(session.events[0].data.allowedModels, [{ provider: 'localinfer', model: 'bound' }])
+  const list = await definitions.get('list_subagent_models').execute({ provider: 'localinfer' }, exec)
+  if (liveSelection) {
+    assert.equal(snapshot.models[0].allowedForCurrentSubagents, false)
+    assert.doesNotMatch(list, /localinfer\/bound/)
+    assert.deepEqual(session.events, [])
+  } else {
+    assert.equal(snapshot.models[0].allowedForCurrentSubagents, true)
+    assert.match(list, /localinfer\/bound/)
+    assert.deepEqual(session.events[0].data.allowedModels, [{ provider: 'localinfer', model: 'bound' }])
+  }
 })

@@ -1,6 +1,6 @@
 {
   "name": "dsh-localinfer",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -8,7 +8,7 @@
     "url": "git+https://github.com/Yuanhang2024/dsh-localinfer.git"
   },
   "type": "module",
-  "description": "Native multi-backend local inference: hardware discovery, official source builds, model and agent routing.",
+  "description": "LocalInfer model management with independently switchable deployment and maintenance skills.",
   "main": "lib/index.js",
   "scripts": {
     "test": "node scripts/test.mjs core",
@@ -23,11 +23,21 @@
   },
   "exports": {
     ".": "./lib/index.js",
+    "./deploy": "./lib/skill-deploy.js",
+    "./maintain": "./lib/skill-maintain.js",
+    "./locale/*.json": "./components/studio/locale/*.json",
+    "./icon": "./components/studio/icon.svg",
+    "./deploy/locale/*.json": "./components/deploy/locale/*.json",
+    "./deploy/icon": "./components/deploy/icon.svg",
+    "./maintain/locale/*.json": "./components/maintain/locale/*.json",
+    "./maintain/icon": "./components/maintain/icon.svg",
     "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "components",
+    "skills",
     "cordis.patch.yml",
     "README.md",
     "README.zh-CN.md",

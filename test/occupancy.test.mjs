@@ -36,3 +36,13 @@ test('GPU polling is cached and unavailable driver values stay unknown',async()=
  const two=await monitor.snapshot({hardware:{unifiedMemory:true},models:[]})
  assert.equal(calls,2);assert.equal(one.pools.length,1);assert.equal(two.pools[0].totalBytes,null)
 })
+
+test('unified idle hosts skip discarded VRAM queries; live local models still sample attribution',async()=>{
+ let calls=0
+ const monitor=new OccupancyMonitor({query:async()=>{calls++;return {stdout:''}}})
+ const hardware={memoryKind:'unified',unifiedMemory:true,memoryTotalBytes:100,memoryAvailableBytes:62}
+ const idle=await monitor.snapshot({hardware,models:[{status:'stopped'},{status:'running',external:true}]})
+ assert.equal(calls,0);assert.equal(idle.pools[0].usedBytes,38)
+ await monitor.snapshot({hardware,models:[{pid:process.pid,id:'fixture',status:'running'}]})
+ assert.equal(calls,2)
+})

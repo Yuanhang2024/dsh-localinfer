@@ -482,6 +482,66 @@ test('portable runtime discovery lists compatible LM Studio servers without runn
   } finally { f.close() }
 })
 
+test('portable runtime discovery reports Unsloth alongside LM Studio when PATH already knows the copy', async () => {
+  const f = fixture()
+  try {
+    const home = join(f.dir, 'desktop profile')
+    const studio = writeNativeFixture(home, '.lmstudio/extensions/backends/llama.cpp-win-arm64-2.10.0/llama-server.exe', portableExecutable(0xaa64))
+    const bonsai = writeNativeFixture(home, '.unsloth/llama.cpp-bonsai/bin/llama-server.exe', portableExecutable(0xaa64))
+    const release = writeNativeFixture(home, '.unsloth/llama.cpp/build/bin/Release/llama-server.exe', portableExecutable(0xaa64))
+    writeNativeFixture(home, '.unsloth/llama.cpp/bin/llama-server.exe', portableExecutable(0x8664))
+    const roots = join(home, '.unsloth', 'studio', 'models')
+    mkdirSync(roots, { recursive: true })
+    const manager = new RuntimeManager({ store: f.store, hostPlatform: 'win32', hostArchitecture: 'arm64' })
+    const env = { Path: dirname(bonsai) }
+    const apps = await manager.discoverLocalApps({ home, env })
+    assert.deepEqual(apps.map(app => app.id), ['lm-studio', 'unsloth'])
+    assert.deepEqual(apps[0].runtimes.map(candidate => candidate.path), [studio])
+    assert.deepEqual(new Set(apps[1].runtimes.map(candidate => candidate.path)), new Set([bonsai, release]))
+    assert.deepEqual(apps[1].modelRoots, [realpathSync.native(roots)])
+    const combined = await manager.discoverOnPath({ home, env })
+    assert.deepEqual(combined.find(candidate => candidate.path === bonsai)?.source, 'path')
+    assert(combined.some(candidate => candidate.path === release && candidate.source === 'unsloth'))
+    assert.deepEqual(f.store.value.runtimes, [])
+    f.store.update(value => value.runtimes.push({ id: 'case-alias', path: release.replace('.unsloth', '.UNSLOTH') }))
+    const rescanned = await manager.discoverLocalApps({ home, env })
+    assert.equal(rescanned[1].runtimes.find(candidate => candidate.path === release)?.runtimeId, 'case-alias')
+  } finally { f.close() }
+})
+
+test('app runtime imports probe a selected candidate and reuse its registration on retry', { skip: process.platform === 'win32' }, async () => {
+  const f = fixture()
+  try {
+    const home = join(f.dir, 'desktop profile')
+    const lm = executable(home, { layout: '.lmstudio/extensions/backends/llama.cpp-test-2.10.0/llama-server' })
+    const unsloth = executable(home, { layout: '.unsloth/llama.cpp-bonsai/bin/llama-server' })
+    const manager = new RuntimeManager({ store: f.store })
+    const options = { home, env: {} }
+    const apps = await manager.discoverLocalApps(options)
+    assert.equal(apps[0].runtimes[0].path, lm.path)
+    assert.equal(apps[1].runtimes[0].path, unsloth.path)
+    assert.deepEqual(unsloth.calls(), [])
+    assert.equal(existsSync(f.store.path), false)
+    await assert.rejects(manager.importLocalAppRuntime({ source: 'unsloth', path: lm.path }, options), { code: 'LOCAL_APP_RUNTIME_NOT_FOUND' })
+    assert.deepEqual(lm.calls(), [])
+    const [added, retried] = await Promise.all([
+      manager.importLocalAppRuntime({ source: 'unsloth', path: unsloth.path }, options),
+      manager.importLocalAppRuntime({ source: 'unsloth', path: unsloth.path }, options),
+    ])
+    assert.equal(added.importStatus, 'imported')
+    assert.equal(retried.importStatus, 'existing')
+    assert.equal(retried.runtime.id, added.runtime.id)
+    assert.equal(retried.revision, added.revision)
+    assert.equal(added.runtime.backendId, 'llamacpp')
+    assert.equal(added.runtime.status, 'ready')
+    assert.deepEqual(unsloth.calls().map(call => call.args), [['--version'], ['--help']])
+    assert.deepEqual(f.store.value.models, [])
+    assert.equal((await manager.discoverLocalApps(options))[1].runtimes[0].runtimeId, added.runtime.id)
+    unlinkSync(unsloth.path)
+    await assert.rejects(manager.importLocalAppRuntime({ source: 'unsloth', path: unsloth.path }, options), { code: 'LOCAL_APP_RUNTIME_NOT_FOUND' })
+  } finally { f.close() }
+})
+
 test('portable runtime Mach-O headers resolve x64 and arm64 thin or universal slices', async () => {
   const f = fixture()
   try {

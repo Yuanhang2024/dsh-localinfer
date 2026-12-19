@@ -117,6 +117,18 @@ test('masked node keys follow the normalized HTTP origin and rejected saves leav
   assert.equal(cluster.node(id).baseURL, 'https://fourth.example')
 })
 
+test('local probe refreshes inventory without republishing providers or relabeling a cached capacity reading as fresh', async () => {
+  const state = store()
+  const cluster = new ClusterManager({ store:state, hardwareInfo:async()=>({memoryTotalBytes:1024,memoryAvailableBytes:900}),
+    probes:{ local:async()=>({physicalNodeId:'machine-test',memoryTotalBytes:1024,memoryAvailableBytes:300,hostname:'fixture',observedAt:'2026-12-18T10:00:00.000Z'}) } })
+  let changed=0,catalog=0
+  cluster.on('change',()=>changed++);cluster.on('catalog',()=>catalog++)
+  const result = await cluster.probe('local')
+  assert.equal(result.node.hardware.memoryAvailableBytes,300)
+  assert.equal(changed,1);assert.equal(catalog,0)
+  await cluster.close()
+})
+
 test('SSH credentials require confirmation on connection changes and accept equivalent spelling', () => {
   const state = store()
   const cluster = new ClusterManager({ store: state })
@@ -298,7 +310,40 @@ test('unified memory classification recognizes only GB10 or a known Spark machin
   assert.equal(classify('NVIDIA GB10', '', 'x64'), false)
 })
 
-test('real local Spark hardware probe reports physical identity and unified memory once', async () => {
+test('remote telemetry preserves separate, mixed and unknown memory pools and bounds untrusted fields', () => {
+  const mixed = sanitizeHardware({ hardware: {
+    hostname: 'workstation', memoryKind: 'unknown', memoryTotalBytes: 100, memoryAvailableBytes: 150,
+    cpu: { model: 'sample CPU', architecture: 'x64', availableCores: 4, env: 'private' },
+    gpus: [{ name: 'Integrated GPU', integrated: true, memoryTotalBytes: 100 },
+      { name: 'Radeon RX 7800', vendor: 'amd', driverVersion: '6.2', memoryTotalBytes: 16, memoryUsedBytes: 9, key: 'private' }],
+    storageTotalBytes: 250, storageAvailableBytes: 300,
+  } })
+  assert.equal(mixed.architecture, 'x64')
+  assert.equal(mixed.memoryAvailableBytes, 100)
+  assert.equal(mixed.storageAvailableBytes, 250)
+  assert.equal(mixed.unifiedMemory, null)
+  assert.deepEqual(mixed.gpus.map(gpu => gpu.sharesSystemMemory), [true, false])
+  assert.equal(mixed.gpus[1].memoryAvailableBytes, 7)
+  assert.equal(mixed.gpus[1].driver, '6.2')
+  assert(!JSON.stringify(mixed).includes('private'))
+  const separate = sanitizeHardware({ os: { platform: 'linux' }, memory: { kind: 'discrete', physicalTotalBytes: 128, availableBytes: 60 },
+    gpus: [{ name: 'card', memoryTotalBytes: 24, memoryAvailableBytes: 40, vendor: 'intel' }] })
+  assert.equal(separate.platform, 'linux')
+  assert.equal(separate.memoryKind, 'discrete')
+  assert.equal(separate.unifiedMemory, false)
+  assert.equal(separate.memoryUsedBytes, 68)
+  assert.equal(separate.gpus[0].memoryAvailableBytes, 24)
+  assert.equal(separate.gpus[0].sharesSystemMemory, false)
+  const unknown = sanitizeHardware({ memoryKind: 'system', gpus: [{ name: 'GPU', memoryTotalBytes: -1 }] })
+  assert.equal(unknown.memoryKind, 'unknown')
+  assert.equal(unknown.gpus[0].sharesSystemMemory, null)
+  assert.equal(unknown.gpus[0].memoryTotalBytes, null)
+  const unified = sanitizeHardware({ platform: 'darwin', cpu: { model: 'Apple M3', architecture: 'arm64' } })
+  assert.equal(unified.unifiedMemory, true)
+  assert.equal(sanitizeHardware({ memoryKind: 'unified', gpus: [{ sharesSystemMemory: false }] }).gpus[0].sharesSystemMemory, false)
+})
+
+test('real host probe reports physical identity and counts shared memory once', async () => {
   const hardware = await collectLocalHardware()
   assert.match(hardware.physicalNodeId, /^machine-[a-f0-9]{24}$/)
   assert.ok(hardware.memoryTotalBytes > 0)
@@ -857,14 +902,16 @@ test('directory-registered model status queries the bound Agent and discards a r
   } finally { await cluster.close() }
 })
 
-test('explicit SSH RPC lifecycle validates help, verifies an IPv6 listener and preserves unrelated listeners', async t => {
+test('SSH RPC lifecycle verifies both listener families and preserves unrelated listeners', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ninfer-cluster-test-'))
   const worker = join(directory, "rpc worker's.mjs")
   await writeFile(worker, '#!' + process.execPath + '\n' + `
-if (process.argv.includes('--help')) { console.log('--host HOST --port PORT --device DEVICE --threads N'); process.exit(0) }
+if (process.argv.includes('--help')) { console.log('--host HOST --port PORT --device DEVICE --threads N --list-devices'); process.exit(0) }
+if (process.argv.includes('--list-devices')) { console.log('  Vulkan0: fixture GPU'); process.exit(0) }
 const {createServer} = await import('node:net')
 const value = key => process.argv[process.argv.indexOf(key)+1]
-createServer(socket=>socket.end()).listen({host:value('--host'),port:Number(value('--port')),ipv6Only:true})
+const host = value('--host')
+createServer(socket=>socket.end()).listen({host,port:Number(value('--port')),...(host.includes(':') && {ipv6Only:true})})
 `)
   await chmod(worker, 0o700)
   const reservation = createTCPServer(); reservation.listen({ host: '::1', port: 0, ipv6Only: true }); await once(reservation, 'listening')
@@ -885,11 +932,28 @@ createServer(socket=>socket.end()).listen({host:value('--host'),port:Number(valu
   assert.equal((await cluster.probe('rpc')).node.rpcWorker.status, 'stopped')
   assert.deepEqual(await readdir(directory), ["rpc worker's.mjs"])
   const started = await cluster.startRPC('rpc', { device: 'CPU' })
-  assert.equal(started.status, 'running'); assert.ok(started.pid > 1)
+  assert.equal(started.status, 'running'); assert.ok(started.pid > 1); assert.equal(started.device, 'CPU')
+  await assert.rejects(cluster.startRPC('rpc', { device: 'Vulkan0' }), { code: 'RPC_DEVICE_CONFLICT' })
+  assert.equal(cluster.list()[1].rpcWorker.device, 'CPU')
   assert.equal((await cluster.startRPC('rpc', { device: 'CPU' })).pid, started.pid)
-  assert.equal((await cluster.probe('rpc')).node.rpcWorker.status, 'running')
+  const probed = (await cluster.probe('rpc')).node.rpcWorker
+  assert.equal(probed.status, 'running'); assert.equal(probed.device, 'CPU'); assert.equal(probed.pid, started.pid)
+  const statePath = join(directory, '.dsh-cluster', (await readdir(join(directory, '.dsh-cluster'))).find(name => name.endsWith('.json')))
+  const saved = JSON.parse(await readFile(statePath, 'utf8'))
+  await writeFile(statePath, JSON.stringify({ ...saved, id: 'rpc:wrong-endpoint' }))
+  try { await assert.rejects(cluster.stopRPC('rpc'), { code: 'RPC_WORKER_MISMATCH' }) }
+  finally { await writeFile(statePath, JSON.stringify({ ...saved, rpcDevice: undefined, rpcServerPath: undefined })) }
+  // The original proc identity still allows an explicit stop after upgrading
+  // from a legacy agent, but cannot attest to a device for reuse.
+  await assert.rejects(cluster.startRPC('rpc', { device: 'CPU' }), { code: 'RPC_DEVICE_CONFLICT' })
+  assert.equal(cluster.list()[1].rpcWorker.pid, started.pid)
+  assert.equal(cluster.list()[1].rpcWorker.device, null)
   assert.equal((await cluster.stopRPC('rpc')).status, 'stopped')
   assert.equal((await cluster.probe('rpc')).node.rpcWorker.status, 'stopped')
+  await assert.rejects(cluster.startRPC('rpc', { device: '--device' }), { code: 'INVALID_RPC_DEVICE' })
+  await assert.rejects(cluster.startRPC('rpc', { device: 'Vulkan9' }), { code: 'RPC_DEVICE_UNVERIFIED' })
+  assert.equal((await cluster.startRPC('rpc', { device: 'Vulkan0' })).device, 'Vulkan0')
+  assert.equal((await cluster.stopRPC('rpc')).status, 'stopped')
   const unrelated = createTCPServer(socket => socket.end())
   unrelated.listen({ host: '::1', port, ipv6Only: true }); await once(unrelated, 'listening')
   t.after(() => new Promise(done => unrelated.close(done)))
@@ -898,6 +962,23 @@ createServer(socket=>socket.end()).listen({host:value('--host'),port:Number(valu
   assert.equal(unrelated.listening, true)
   cluster.upsert({ id: 'rpc', rpcEndpoint: '127.0.0.1:50052' })
   await assert.rejects(cluster.startRPC('rpc', { device: 'CPU' }), /IPv6/)
+  const v4 = createTCPServer()
+  v4.listen({ host: '127.0.0.1', port: 0 }); await once(v4, 'listening')
+  const endpoint = `127.0.0.1:${v4.address().port}`
+  await new Promise(done => v4.close(done))
+  for (const addressFamily of ['ipv4', 'auto']) {
+    cluster.upsert({ id: 'rpc', host: '127.0.0.1', addressFamily, rpcEndpoint: endpoint })
+    const worker = await cluster.startRPC('rpc')
+    assert.equal(worker.status, 'running')
+    assert.equal(worker.device, 'CPU')
+    assert.equal(worker.endpoint, endpoint)
+    assert.equal((await cluster.stopRPC('rpc')).status, 'stopped')
+  }
+  assert.equal(unrelated.listening, true)
+  for (const rpcEndpoint of ['0.0.0.0:50052', '[0:0:0:0:0:0:0:0]:50052', '[::ffff:127.0.0.1]:50052']) {
+    cluster.upsert({ id: 'rpc', rpcEndpoint })
+    await assert.rejects(cluster.startRPC('rpc'), { code: 'INVALID_RPC_ENDPOINT' })
+  }
 })
 
 test('a late hardware probe cannot replace a newer RPC lifecycle result', async () => {
@@ -926,4 +1007,87 @@ test('RPC metadata remains gated until the actual runtime capability is verified
   assert.throws(() => cluster.rpcArguments(['spark-b', 'spark-b']), /不重复/)
   assert.equal(cluster.list()[1].capabilities.rpcConfigured, true)
   assert.equal(cluster.summary().ninferCrossHost, false)
+})
+
+test('RPC uses a fresh remote UUID and a narrowed mask for introspection and launch', { timeout: 30000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ninfer-cluster-test-'))
+  const worker = join(directory, 'rpc-server'), smi = join(directory, 'nvidia-smi')
+  const a = 'GPU-aaaaaaaa-0000-0000-0000-000000000001', b = 'GPU-bbbbbbbb-0000-0000-0000-000000000002'
+  const env = { PATH: directory, CUDA_VISIBLE_DEVICES: a + ',' + b, CARDS: a + ',' + b, TARGET: b }
+  await writeFile(smi, '#!' + process.execPath + '\n' + `
+for (const [i, uuid] of process.env.CARDS.split(',').entries()) {
+  console.log('NVIDIA Fixture, ' + uuid + ', 550, 8192, 2048, 39, 11, ' + i + ', 00000000:00:00.0, 20, 6144')
+}`, { mode: 0o700 })
+  await writeFile(worker, '#!' + process.execPath + '\n' + `
+if (process.env.CUDA_VISIBLE_DEVICES !== process.env.TARGET) process.exit(2)
+if (process.argv.includes('--help')) { console.log('--host --port --device --threads --list-devices'); process.exit(0) }
+if (process.argv.includes('--list-devices')) { console.log(process.env.DEVICES || 'CUDA0: test device'); process.exit(0) }
+const value = key => process.argv[process.argv.indexOf(key) + 1]
+if (value('--device') !== 'CUDA0') process.exit(3)
+import('node:net').then(({createServer}) => createServer(s => s.end()).listen({host:value('--host'), port:Number(value('--port'))}))
+`, { mode: 0o700 })
+  const socket = createTCPServer(); socket.listen({ host: '127.0.0.1', port: 0 }); await once(socket, 'listening')
+  const rpcEndpoint = '127.0.0.1:' + socket.address().port; await new Promise(done => socket.close(done))
+  const requests = []
+  const cluster = new ClusterManager({ store: store(), sshRunner: invocation => new Promise((done, fail) => {
+    requests.push(JSON.parse(invocation.input))
+    const child = spawn(process.execPath, [agentPath], { env, timeout: 8000 })
+    let stdout = '', stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk }); child.stderr.on('data', chunk => { stderr += chunk })
+    child.on('error', fail); child.on('close', code => code === 0 ? done({stdout,stderr}) : fail(new Error(stderr)))
+    child.stdin.end(invocation.input)
+  }) })
+  cluster.upsert({ id:'rpc', kind:'ssh', host:'127.0.0.1', addressFamily:'ipv4', agentPath, remoteRoot:directory, rpcServerPath:worker, rpcEndpoint })
+  t.after(async () => { await cluster.stopRPC('rpc'); await cluster.close(); await clearPrivateDirectory(directory) })
+  const snapshot = (await cluster.probe('rpc')).node
+  assert.equal(snapshot.capabilities.rpcCudaUuid, true)
+  assert.deepEqual(snapshot.rpcCudaDevices.map(card => card.uuid), [a, b])
+  env.CARDS = a
+  await assert.rejects(cluster.startRPC('rpc', {device:b}), {code:'DEVICE_BINDING_UNAVAILABLE'})
+  env.CARDS = [b, a, b].join(',')
+  await assert.rejects(cluster.startRPC('rpc', {device:b}), {code:'DEVICE_BINDING_UNAVAILABLE'})
+  env.CARDS = b + ',' + a
+  for (const mask of [a, '', '0,1']) {
+    env.CUDA_VISIBLE_DEVICES = mask
+    await assert.rejects(cluster.startRPC('rpc', {device:b}), {code:'DEVICE_BINDING_CONFLICT'})
+  }
+  env.CUDA_VISIBLE_DEVICES = a + ',' + b
+  for (const devices of ['CPU', 'CUDA0: first\nCUDA1: second']) {
+    env.DEVICES = devices
+    await assert.rejects(cluster.startRPC('rpc', {device:b}), {code:'RPC_DEVICE_UNVERIFIED'})
+  }
+  delete env.DEVICES
+  const result = await cluster.startRPC('rpc', {device:b})
+  assert.equal(result.device, b)
+  assert.equal((await cluster.startRPC('rpc', {device:b})).pid, result.pid)
+  await assert.rejects(cluster.startRPC('rpc', {device:'CUDA0'}), {code:'RPC_DEVICE_CONFLICT'})
+  await assert.rejects(cluster.startRPC('rpc', {device:a}), {code:'RPC_DEVICE_CONFLICT'})
+  const running = (await cluster.probe('rpc')).node.rpcWorker
+  assert.equal(running.pid, result.pid); assert.equal(running.device, b)
+  assert.equal(requests.filter(row => row.action === 'start-rpc').every(row => row.rpcDevice === 'CUDA0'), true)
+  assert.equal((await cluster.stopRPC('rpc')).device, null)
+})
+
+test('legacy RPC starts do not fabricate a device and downgrade never receives a UUID', async () => {
+  const uuid = 'GPU-fedcba98-7654-3210-0000-000000000001', rpcEndpoint = 'peer:5555', requests = []
+  let device
+  const cluster = new ClusterManager({store:store(), sshRunner:async ({input}) => {
+    const request = JSON.parse(input); requests.push(request)
+    const status = { status:'running', pid:12345, device }
+    return {stdout:JSON.stringify({ok:true, id:'rpc:' + rpcEndpoint, agentVersion:2, ...(request.action === 'probe'
+      ? {hardware:{gpus:[]}, rpcWorker:status, rpcCudaUuid:true, rpcCudaUuids:[]} : status)})}
+  }})
+  cluster.upsert({id:'peer', kind:'ssh', host:'peer', agentPath:'/agent.mjs', remoteRoot:'/srv/root', rpcServerPath:'/rpc', rpcEndpoint})
+  assert.equal((await cluster.startRPC('peer', {device:'Vulkan0'})).device, null)
+  assert.equal((await cluster.probe('peer')).node.rpcWorker.device, null)
+  await assert.rejects(cluster.startRPC('peer', {device:uuid}), {code:'SSH_AGENT_UPGRADE_REQUIRED'})
+  assert.equal(cluster.list()[1].capabilities.rpcCudaUuid, false)
+  assert.equal(cluster.list()[1].rpcWorker.pid, 12345)
+  await assert.rejects(cluster.startRPC('peer', {device:'GPU-fedd'}), {code:'INVALID_RPC_DEVICE'})
+  assert.deepEqual(requests.map(req => req.action), ['start-rpc','probe','status-rpc'])
+  assert.ok(!JSON.stringify(requests).includes(uuid))
+  device = 'CPU'
+  await assert.rejects(cluster.startRPC('peer', {device:'CUDA0'}), {code:'RPC_DEVICE_CONFLICT'})
+  assert.equal(cluster.list()[1].rpcWorker.device, 'CPU')
+  await cluster.close()
 })

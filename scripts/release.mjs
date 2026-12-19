@@ -6,7 +6,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
-const packageFiles = ['CONTRIBUTING.md', 'PROVENANCE.md', 'README.md', 'README.zh-CN.md', 'cordis.patch.yml', 'package.json']
+const packageFiles = ['CONTRIBUTING.md', 'PROVENANCE.md', 'README.md', 'README.zh-CN.md', 'cordis.patch.yml', 'package.json',
+  ...['studio','deploy','maintain'].flatMap(part => ['icon.svg','locale/zh.json','locale/en.json'].map(file => `components/${part}/${file}`)),
+  'skills/localinfer-deploy/SKILL.md', 'skills/localinfer-maintain/SKILL.md']
 const licenseFiles = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE', 'LICENCE.md', 'COPYING', 'NOTICE', 'NOTICE.md']
 const sourceFiles = ['.gitignore', '.github/workflows/ci.yml']
 
