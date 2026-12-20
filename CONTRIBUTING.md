@@ -55,6 +55,6 @@ npm run test:perf
 npm run check:package
 ```
 
-GitHub Actions 验证源码导出、核心测试和发行包；性能预算请在本地运行 `npm run test:perf`。源码导出收录运行库、贡献文档、测试夹具与 CI 配置。本机截图、浏览器配置和机器验收产物存放在导出范围之外。
+每次推送或发起 PR，GitHub Actions 都会在 Linux 的干净源码导出中运行核心测试、发行包检查和配方性能检查。若 `Check recipe performance budgets` 失败，请用 `npm run test:perf` 复现，查看对应场景的摘要和详情字节数、冷读及热读耗时。超出预算会阻止本次 CI 继续打包。源码导出收录运行库、贡献文档、测试夹具与 CI 配置，不包含本机截图、浏览器配置或机器验收产物。
 
 维护参数表时，可用所选运行时的 `--help` 核对参数名和能力，再用 LocalInfer 自己的简短说明描述配置用途。高级选项可以只保留参数名和分组。 [参数来源](PROVENANCE.md)

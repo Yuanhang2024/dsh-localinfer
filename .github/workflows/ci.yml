@@ -36,6 +36,10 @@ jobs:
           cd "$source_dir"
           npm test
           npm run check:package
+      - name: Check recipe performance budgets on the clean export
+        run: |
+          cd "${RUNNER_TEMP:?}/localinfer-source"
+          node scripts/perf.mjs --check
       - name: Pack and reproduce the shared release artifact
         id: package
         run: |
