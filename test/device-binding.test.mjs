@@ -113,9 +113,20 @@ function fixture(t,{manual=false}={}) {
     listen({port},done){this.port=port;done()},address(){return {port:this.port}},close(done){done()},
   }))
   t.mock.method(childProcess,'spawn',(file,argv,options) => {
+    const stdio = []
+    if (process.platform !== 'win32') {
+      assert.equal(file,'/bin/sh')
+      assert.equal(options.detached,true)
+      assert.equal(options.shell,false)
+      assert.equal(argv[3],process.execPath)
+      assert.match(argv[4],/engine-guard\.mjs$/)
+      ;[file,...argv] = argv.slice(5)
+      stdio[4] = new PassThrough(); stdio[5] = new PassThrough()
+      queueMicrotask(() => stdio[4].write('R'))
+    }
     assert.equal(file,path)
     state.children.push({file,argv,env:options.env})
-    return Object.assign(new EventEmitter(),{pid:Number.MAX_SAFE_INTEGER,exitCode:null,signalCode:null,stdout:new PassThrough(),stderr:new PassThrough()})
+    return Object.assign(new EventEmitter(),{pid:Number.MAX_SAFE_INTEGER,exitCode:null,signalCode:null,stdio,stdout:new PassThrough(),stderr:new PassThrough()})
   })
   syncBuiltinESMExports()
   t.after(async () => {

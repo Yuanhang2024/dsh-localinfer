@@ -28,7 +28,7 @@ npm run test:install
 ```sh
 LOCALINFER_SMOKE_ARCHIVE_DIR=/absolute/path/to/engine-archives \
 LOCALINFER_SMOKE_MODEL=/absolute/path/to/model.gguf \
-npm run test:install -- /absolute/path/to/dsh-localinfer-0.6.0.tgz PLUGIN_SHA256
+npm run test:install -- /absolute/path/to/dsh-localinfer-0.7.1.tgz PLUGIN_SHA256
 ```
 
 原生 GGUF 验收还会发布当前模型，使用独立的 HTTPS 密钥请求流式补全，并核对发布停止后引擎仍在运行。发布默认使用环回地址和系统分配的端口。要验证本机网卡绑定，可在隔离网络中将 `LOCALINFER_SMOKE_PUBLISH_HOST` 设为已分配给测试网卡的 IPv6 或 IPv4 地址。测试会为该地址生成短期证书，客户端仅在本次连接中信任它。

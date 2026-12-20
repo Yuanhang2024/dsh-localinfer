@@ -1490,6 +1490,10 @@
 .li-multi-pane .li-group-header h3 { font-size: 13px; }
 .li-multi-pane [data-multi-selected="true"] { gap: 8px; }
 .li-multi-pane [data-multi-selected="true"] .li-preset-bar { max-width: 38rem; }
+.li-deploy-exit { font-size: 11px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.li-deploy-exit .ninfer-checkbox { min-height: 28px; font-size: 12px; color: var(--dsw-alias-label-primary); white-space: normal; }
+.li-deploy-exit input { flex: none; accent-color: var(--dsw-alias-brand-primary); }
+.li-deploy-exit .ninfer-checkbox:has(:disabled) { color: var(--dsw-alias-label-tertiary); cursor: default; }
 .li-multi-detail-tabs { gap: 3px; padding-block-start: 8px; border-top: 1px solid var(--dsw-alias-border-l1); }
 .li-multi-detail-tabs [aria-pressed="true"] { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-brand-primary); }
 .li-multi-overview { align-items: start; }

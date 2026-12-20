@@ -55,6 +55,44 @@ test('agent rejects an invalid expected executable before it runs the launcher',
   assert.ok(!(await readdir(f.directory)).includes('spawn-marker'))
 })
 
+test('stop-owned requires the fresh launch grant and live native identity under the model lock', { skip: process.platform !== 'linux' }, async t => {
+  const f = await fixture(t)
+  const instanceToken = 'a'.repeat(64), other = 'b'.repeat(64)
+  const started = await handleAgentRequest({ ...f.request, instanceToken })
+  assert.equal(started.instanceToken, instanceToken)
+  const { path, state } = await f.saved()
+  assert.ok(!JSON.stringify(state).includes(instanceToken))
+  const stop = { action: 'stop-owned', remoteRoot: f.directory, modelId: f.id, pid: started.pid, instanceToken }
+  const reused = await handleAgentRequest({ ...f.request, instanceToken: other })
+  assert.equal(reused.status, 'running')
+  assert.equal(reused.instanceToken, undefined)
+  const status = () => handleAgentRequest({ action: 'status', remoteRoot: f.directory, modelId: f.id })
+  assert.equal((await status()).instanceToken, undefined)
+  await assert.rejects(handleAgentRequest({ ...stop, instanceToken: '' }), { code: 'INVALID_AGENT_REQUEST' })
+  for (const mismatch of [{ instanceToken: other }, { pid: started.pid + 1 }]) {
+    await assert.rejects(handleAgentRequest({ ...stop, ...mismatch }), { code: 'REMOTE_INSTANCE_MISMATCH' })
+  }
+  const lock = path.replace(/\.json$/, '.lock')
+  await writeFile(lock, 'fixture', { flag: 'wx' })
+  await assert.rejects(handleAgentRequest(stop), { code: 'REMOTE_BUSY' })
+  assert.equal(await realpath(lock), lock)
+  await rm(lock)
+  for (const mismatch of [{ id: 'stale' }, { instanceHash: undefined }, { executable: undefined }]) {
+    await writeFile(path, JSON.stringify({ ...state, ...mismatch }))
+    await assert.rejects(handleAgentRequest(stop), { code: 'REMOTE_INSTANCE_MISMATCH' })
+  }
+  for (const mismatch of [{ startTime: 'wrong' }, { commandHash: 'wrong' }, { executable: '/wrong' }]) {
+    await writeFile(path, JSON.stringify({ ...state, ...mismatch }))
+    await handleAgentRequest(stop)
+    assert.equal(await realpath(`/proc/${started.pid}/exe`), f.native)
+  }
+  await writeFile(path, JSON.stringify(state))
+  assert.equal((await status()).status, 'running')
+  assert.equal((await handleAgentRequest(stop)).status, 'stopped')
+  assert.equal((await status()).status, 'stopped')
+  await assert.rejects(handleAgentRequest(stop), { code: 'REMOTE_INSTANCE_MISMATCH' })
+})
+
 test('agent never adopts a different saved executable despite the same PID and birth', async t => {
   const f = await fixture(t)
   const started = await handleAgentRequest(f.request)

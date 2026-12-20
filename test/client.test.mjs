@@ -1817,6 +1817,101 @@ test('deployment actions obey each snapshot allowlist and only send the restrict
   controller.dispose();
 });
 
+test('deployment cards save an exit policy per recipe, refresh its revision and distinguish existing processes', async t => {
+  const { controller, api, loaded: { exports, React, render } } = liveClient(t);
+  const recipe = { id: 'recipe/1', name: 'Apricot', status: 'running', actions: ['stop'], stopWithPlugin: true, exitManaged: true, catalogRevision: 'r1' };
+  const external = { ...recipe, id: 'external', name: 'Pear', exitManaged: false, stopWithPlugin: false };
+  const data = { models: [recipe, external, { id: 'legacy', catalogRevision: 'r1' }] };
+  api.handlers.set('/deployments/live', () => reply(data));
+  api.handlers.set('/deployments/live?fresh=1', () => reply(data));
+  let finish;
+  api.handlers.set('/deployments', body => new Promise(resolve => {
+    finish = revision => {
+      Object.assign(recipe, { stopWithPlugin: body.stopWithPlugin, catalogRevision: revision });
+      resolve(reply({ ok: true, id: recipe.id, stopWithPlugin: body.stopWithPlugin }));
+    };
+  }));
+  await controller.refresh(); await controller.refreshDeployments();
+  const view = () => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
+  const card = id => unique(view(), 'data-deployment-id', id);
+  const toggle = id => unique(card(id), 'data-deployment-exit-policy', id).props;
+  const posts = () => api.calls.filter(call => call.method === 'POST').map(({ path, body }) => ({ path, body }));
+  const first = toggle(recipe.id);
+  assert.equal(first.role, 'switch'); assert.equal(first.checked, true); assert.equal(first.disabled, false);
+  assert.equal(first['aria-checked'], true);
+  assert.match(first['aria-label'], /随 DSH 或插件停止.*Apricot/);
+  assert.match(strings(card(recipe.id)), /仅限本插件启动且身份匹配的实例.*GPU.*手动停止/);
+  assert.equal(toggle(external.id).checked, false); assert.equal(toggle(external.id).disabled, false);
+  assert.match(strings(card(external.id)), /从下次启动起.*不接管已有进程.*GPU/);
+  assert.equal(elements(card('legacy'), node => node.props['data-deployment-exit-policy']).length, 0);
+  const pending = first.onChange({ target: { checked: false } });
+  assert.equal(toggle(recipe.id).disabled, true); assert.match(strings(card(recipe.id)), /保存中/);
+  assert.equal(toggle(external.id).disabled, false);
+  assert.equal(await first.onChange({ target: { checked: false } }), false);
+  finish('r2'); assert.equal(await pending, true);
+  assert.equal(toggle(recipe.id).checked, false); assert.equal(toggle(recipe.id).disabled, false);
+  assert.equal(toggle(recipe.id)['aria-checked'], false);
+  assert.match(strings(view()), /已保存.*Apricot/);
+  assert.equal(await first.onChange({ target: { checked: false } }), false);
+  assert.match(strings(card(recipe.id)), /部署配置已更新/);
+  const next = toggle(recipe.id).onChange({ target: { checked: true } });
+  finish('r3'); assert.equal(await next, true);
+  assert.doesNotMatch(strings(card(recipe.id)), /部署配置已更新/);
+  assert.deepEqual(posts(), [
+    { path: '/deployments', body: { action: 'set-exit-policy', id: recipe.id, revision: 'r1', stopWithPlugin: false } },
+    { path: '/deployments', body: { action: 'set-exit-policy', id: recipe.id, revision: 'r2', stopWithPlugin: true } },
+  ]);
+  unique(view(), 'data-open-deployment', recipe.id).props.onClick();
+  const en = JSON.parse(await readFile(new URL('../lib/locale-en.json', import.meta.url), 'utf8'));
+  api.handlers.set('/locale/en', () => reply(en)); await controller.setLanguage('en');
+  assert.match(strings(card(recipe.id)), /Stop when DSH.*Only matching instances.*GPU.*saved immediately.*crash/);
+  assert.equal(toggle(recipe.id).checked, true);
+});
+
+test('deployment exit controls reject unsupported or locked rows, mismatched receipts and revision conflicts', async t => {
+  const { controller, api, exports, React, render } = setup();
+  t.after(() => controller.dispose());
+  const row = { id: 'recipe', status: 'running', stopWithPlugin: true, catalogRevision: 'r1' };
+  const { data, writes } = attachDeployments(api, { models: [row] });
+  const view = () => render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
+  const toggle = () => unique(view(), 'data-deployment-exit-policy', row.id).props;
+  const change = () => controller.setDeploymentExitPolicy(row.id, 'r1', false);
+  for (const patch of [{ actionsDisabled: true }, { catalogRevision: '' }, { launchJob: { status: 'starting' } }, { actionBlockers: [{ action: '*' }] }]) {
+    data.models = [{ ...row, ...patch }]; await controller.refreshDeployments();
+    assert.equal(toggle().disabled, true); assert.equal(await change(), false);
+  }
+  data.models = [{ ...row, stopWithPlugin: 'true' }]; await controller.refreshDeployments();
+  assert.equal(elements(view(), node => node.props['data-deployment-exit-policy']).length, 0);
+  assert.equal(await change(), false);
+  data.models = [row]; data.stale = true; await controller.refreshDeployments();
+  assert.equal(toggle().disabled, true); assert.equal(await change(), false);
+  data.stale = false; await controller.refreshDeployments();
+  assert.match(strings(view()), /从下次启动起.*不接管已有进程/);
+  assert.equal(await controller.setDeploymentExitPolicy(row.id, 'r1', 'false'), false);
+  assert.deepEqual(writes, []);
+  for (const result of [{ id: 'other', stopWithPlugin: false }, { id: row.id }, { id: row.id, stopWithPlugin: true }]) {
+    api.handlers.set('/deployments', body => reply(body ? { ok: true, ...result } : data));
+    assert.equal(await change(), false); assert.equal(toggle().checked, true);
+    assert.match(strings(view()), /服务未确认部署操作/);
+  }
+  row.catalogRevision = 'r2';
+  api.handlers.set('/deployments', body => body ? reply({ error: { message: '部署登记冲突' } }, 409) : reply(data));
+  assert.equal(await change(), false);
+  assert.equal(controller.getSnapshot().deployments.models[0].catalogRevision, 'r2');
+  assert.equal(toggle().checked, true); assert.equal(toggle().disabled, false);
+  assert.match(strings(unique(view(), 'data-deployment-id', row.id)), /部署登记冲突/);
+  assert.equal(controller.getSnapshot().deploymentNotice, '');
+  row.actionsDisabled = row.exitPolicyEditable = row.exitManaged = true;
+  row.controllerJob = {operation:'start'};
+  row.actionBlockers = [{action:'*',code:'DEPLOYMENT_REFRESH_REQUIRED'}];
+  await controller.refreshDeployments();
+  assert.equal(toggle().disabled, false);
+  api.handlers.set('/deployments', body => body ? reply({ok:true,id:row.id,stopWithPlugin:false}) : reply(data));
+  assert.equal(await controller.setDeploymentExitPolicy(row.id,'r2',false),true);
+  assert.equal(toggle().checked,false); assert.equal(toggle().disabled,true);
+  assert.match(controller.getSnapshot().deploymentNotice,/退出后继续运行.*请刷新/);
+});
+
 test('deployment POST failures show the true model error across polling and serialize with existing runtime controls', async () => {
   const { controller, api } = setup(); const deployment = deploymentsFixture(); await controller.refresh();
   api.handlers.set('/deployments', (body) => body ? reply({ error: { message: '仅 IPv6 下载：源站无 AAAA 记录' } }, 409) : reply(deployment));

@@ -6,7 +6,7 @@ LocalInfer is a native DSH plugin for managing inference models and deployments.
 
 ## One bundle, three switches
 
-Open **DSH → Plugins → LocalInfer** to toggle each component. All three default to on in the local 0.7.0 package. For a GUI-only setup, turn both skills off. Stop managed services before disabling the core. Enabled skills can still offer manual guidance without the core; their tools are unavailable.
+Open **DSH → Plugins → LocalInfer** to toggle each component. All three are on by default. For a GUI-only setup, turn both skills off. Disabling the core triggers the [exit policy](#releasing-gpu-memory-on-exit). Enabled skills can still offer manual guidance without the core; their tools are unavailable.
 
 | Component | Purpose |
 | --- | --- |
@@ -20,36 +20,36 @@ Use only with a model you trust to see the inputs, including any local path you 
 
 ## Quickstart
 
-The five-section UI and global resource header described here are in the local workspace build. The published 0.6.1 archives linked below predate this change. Install the current source directory or a local build to use this UI.
+Before upgrading, manually stop any older instances you want to shut down. The new version does not take ownership of services already running.
 
 ### Install the prebuilt GitHub release
 
 For **DSH Desktop**, open the app once to create its profile. Enable the Desktop command through **Manage dsh Command…** if needed, fully quit Desktop, and use that installation's `dsh` in a new terminal. [Desktop CLI guide](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#bundled-command-runtime)
 
 ```sh
-dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.6.1/dsh-localinfer-0.6.1.tgz
+dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.7.1/dsh-localinfer-0.7.1.tgz
 ```
 
 For **DSH Web**, use the npm CLI with your Web profile and make sure `pnpm` is on `PATH`.
 
 ```sh
-dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.6.1/dsh-localinfer-0.6.1.tgz
+dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.7.1/dsh-localinfer-0.7.1.tgz
 ```
 
 Reopen the profile and select **LocalInfer**. The panel follows the DSH interface language. Chinese locales display Simplified Chinese. Other locales display English.
 
 ### Install a downloaded tarball
 
-Linux, macOS, and Windows use the same plugin archive. If the release URL times out, download the archive through the GitHub API with the command below. Use `curl.exe` in Windows PowerShell. Verify the downloaded file against the `SHA256SUMS` on the release page. [GitHub release](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.6.1)
+Linux, macOS, and Windows use the same plugin archive. Download the `.tgz` and `SHA256SUMS` from the [GitHub release](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.7.1), not a source archive. If the direct link times out, use the GitHub CLI to fetch both files through the API. Verify the SHA-256 checksum before installing.
 
 ```sh
-curl -fL -H "Accept: application/octet-stream" "https://api.github.com/repos/Yuanhang2024/dsh-localinfer/releases/assets/872673149" -o dsh-localinfer-0.6.1.tgz
+gh release download v0.7.1 --repo Yuanhang2024/dsh-localinfer --pattern dsh-localinfer-0.7.1.tgz --pattern SHA256SUMS
 ```
 
 If the Desktop command launcher is unavailable, open **Plugins → Add plugin** and enter the archive's absolute path as the source. With a working `dsh` command, you can install the downloaded archive from the terminal.
 
 ```sh
-dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.6.1.tgz"
+dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.7.1.tgz"
 ```
 
 To package the current source, run `npm run --silent pack:release -- .` in the LocalInfer checkout. It prints the archive name and SHA-256 digest.
@@ -97,6 +97,12 @@ Run `npm test` for the core tests, `npm run check:package` to check the release 
 Use **Nodes and cluster** to probe a registered SSH worker. Stable UUID binding requires an updated Agent explicitly advertising this capability. Updating the local plugin never updates remote files. Install the complete matching library and manifest on the worker. Each RPC endpoint represents one worker device. A changed worker identity requires an explicit rebind or new plan; external RPC endpoints have no managed liveness guarantee. New managed RPC copies must be started explicitly.
 
 The RPC JSON transfer accepts a restricted set of tuning fields and split ratios from the same verifiable model catalog revision. Import requires confirmation and resets the port, workers, GPU selection and offload approval. Device suggestions require fresh dedicated GPU readings. Applying a suggestion edits the draft only and does not guarantee that weights or KV will fit.
+
+## Releasing GPU memory on exit
+
+- LocalInfer stops local models it starts. Linux and macOS use a private process group per engine; a guard requests shutdown and reaps remaining group members if the Host crashes. Windows supports orderly direct-child shutdown, not guaranteed crash cleanup. Closing the panel or refreshing the page does not stop the plugin.
+- Under **Multi-node deployments**, supported Linux recipes have a **Stop when DSH or the plugin stops** switch. It defaults to on and is saved per recipe. Turn it off to keep serving and using GPU memory until a manual stop. Changes do not immediately stop anything. They apply to matching instances started by this plugin session and future launches. Reconnecting does not adopt a previously retained instance. Disabling or reloading the plugin also triggers the policy.
+- External endpoints, reused services and independent RPC workers are excluded. SSH cleanup requires a matching Agent confirming a fresh launch. Updating this plugin does not update remote files. Check each host if the guard itself was killed, workers changed process groups, connectivity failed or the generation could not be verified.
 
 ## Deployment controller
 

@@ -525,10 +525,10 @@ test('stdio SSH readiness allows a fresh connection per probe within the startup
       if (request.action === 'start-tunnel') {
         launchedId = request.model.id
         engineKey = request.apiKey
-        return reply({ status: 'starting', pid: 1234 })
+        return reply({ status: 'starting', pid: 1234, id: launchedId, instanceToken: request.instanceToken })
       }
       if (request.action === 'status') return reply({ id: launchedId, status: 'running', pid: 1234 })
-      assert.equal(request.action, 'stop')
+      assert.equal(request.action, stops ? 'stop-owned' : 'stop')
       assert.equal(request.modelId, launchedId)
       stops++
       return reply({ status: 'stopped', pid: null })
@@ -600,14 +600,15 @@ test('a terminal SSH channel fault withdraws readiness and lets an admitted stre
         models: [{ id: 'model', path: '/srv/models/model.gguf', format: 'gguf', available: true, compatibleBackends: ['llamacpp'] }],
         runtimes: [{ id: 'runtime', path: '/srv/runtime/llama-server', backendId: 'llamacpp', available: true }],
       })
-      if (request.action === 'stop') {
+      if (request.action === 'stop-owned' || request.action === 'stop') {
+        assert.equal(request.action, stops ? 'stop' : 'stop-owned')
         stops++
         return reply({ status: 'stopped', pid: null })
       }
       assert.equal(request.action, 'start-tunnel')
       launchedId = request.model.id
       engineKey = request.apiKey
-      return reply({ status: 'starting', pid: 9876 })
+      return reply({ status: 'starting', pid: 9876, id: launchedId, instanceToken: request.instanceToken })
     },
   })
   const manager = new NinferManager({ store: state })

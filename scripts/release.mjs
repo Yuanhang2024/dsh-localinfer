@@ -29,7 +29,7 @@ function matchingFiles(directory, pattern) {
 }
 
 function runtimeFiles() {
-  return matchingFiles('lib', /^[a-z][a-z0-9-]*\.(?:js|mjs|json|css)$/)
+  return [...matchingFiles('lib', /^[a-z][a-z0-9-]*\.(?:js|mjs|json|css)$/), 'lib/deployment-guard.py']
 }
 
 function exportSource(destination) {

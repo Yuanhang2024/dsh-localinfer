@@ -6,7 +6,7 @@ DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninf
 
 ## 一个插件包，三个独立开关
 
-在 **DSH → 插件** 中打开 LocalInfer，分别启用或停用三个组件。本地 0.7.0 包默认全部开启；只需控制台时关闭两个 Skill 即可。关闭主程序前请先停止托管的服务；未关闭的 Skill 仍可给出手动建议，但没有管理工具。无需复制技能目录或另装插件。
+在 **DSH → 插件** 中打开 LocalInfer，分别启用或停用三个组件。三个组件默认全部开启；只需控制台时关闭两个 Skill 即可。停用主程序会触发[退出策略](#退出时释放显存)。仍启用的 Skill 可以给出手动建议，但没有管理工具。无需复制技能目录或另装插件。
 
 | 组件 | 用法 |
 | --- | --- |
@@ -20,36 +20,36 @@ DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninf
 
 ## 安装和首次使用
 
-本地工作区版包含下文的五页导航与全局资源栏。下面的 GitHub 下载链接指向此前发布的 0.6.1，不包含本次界面调整。要使用这里的改动，请从当前源码目录安装或使用本地构建的包。
+从旧版本升级时，请先手动停止需要回收的旧实例。新版不会自动接管已经在运行的服务。
 
 ### 从 GitHub 安装预构建包
 
 使用 **DSH 桌面端**时，先打开应用一次以初始化 profile。若终端中还没有桌面端的 `dsh`，在应用菜单的 **Manage dsh Command…（管理 dsh 命令）** 中安装。完全退出桌面端后，在新终端运行命令。[桌面 CLI 文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#bundled-command-runtime)
 
 ```sh
-dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.6.1/dsh-localinfer-0.6.1.tgz
+dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.7.1/dsh-localinfer-0.7.1.tgz
 ```
 
 使用 **DSH Web** 时，用 npm 安装的 DSH CLI 管理 Web profile，并确保终端能找到 `pnpm`。
 
 ```sh
-dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.6.1/dsh-localinfer-0.6.1.tgz
+dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.7.1/dsh-localinfer-0.7.1.tgz
 ```
 
 重新打开对应的 profile，选择 **LocalInfer**。面板跟随 DSH 界面语言。中文语言环境显示简体中文，其余语言环境显示英文。
 
 ### 安装已下载的发行包
 
-Linux、macOS 和 Windows 共用同一份插件包。如果 Release 链接超时，可用下面的命令经 GitHub API 下载。在 Windows PowerShell 中将 `curl` 写成 `curl.exe`。下载后用发行页的 `SHA256SUMS` 核对文件。[GitHub 发行页](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.6.1)
+Linux、macOS 和 Windows 共用同一份插件包。请在 [GitHub 发行页](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.7.1) 下载 `.tgz` 和 `SHA256SUMS`，不要选源码压缩包。若直接下载超时，可用 GitHub CLI 通过 API 获取这两个文件。安装前请核对 SHA-256。
 
 ```sh
-curl -fL -H "Accept: application/octet-stream" "https://api.github.com/repos/Yuanhang2024/dsh-localinfer/releases/assets/872673149" -o dsh-localinfer-0.6.1.tgz
+gh release download v0.7.1 --repo Yuanhang2024/dsh-localinfer --pattern dsh-localinfer-0.7.1.tgz --pattern SHA256SUMS
 ```
 
 如果桌面端的命令启动器不可用，打开 **插件 → 添加插件**，把归档的绝对路径填为安装来源。已有可用的 `dsh` 命令时，也可以在终端安装下载好的包。
 
 ```sh
-dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.6.1.tgz"
+dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.7.1.tgz"
 ```
 
 如需打包当前源码，在项目目录运行 `npm run --silent pack:release -- .`，命令会输出文件名和 SHA‑256。
@@ -98,6 +98,12 @@ dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.6.1.tgz"
 **RPC 设备与迁移。** 在「节点与集群」探测配置完整的 SSH 节点。只有更新后的远端 Agent 明确报告支持，才会提供按 GPU UUID 选择 Worker 设备的入口；旧 Agent 仍可填写它支持的设备名。更新远端需由操作者部署同一发行包的完整库与清单，本机更新不会覆盖远端。当前每个 RPC 端点对应一个 Worker 设备。新建方案会校验工作节点身份与地址，若连接变更，需要移除该节点、保存后再重新选择，或新建方案。启动受管的远端方案前要先手动启动 Worker。外部 RPC 端点不能仅靠登记判断存活。
 
 在新建或复制 RPC 方案时，可展开「导入 / 导出 RPC 预设 JSON」。只允许同一目录版本中可核验的来源、受支持的常用调优值与分片比例。导入需要确认目标，清空端口、工作节点、设备选择和卸载授权；不会直接启动或写入服务。设备推荐只在多张独立显卡有新鲜读数且没有冲突约束时出现，点击只修改草稿，不是显存保证。
+
+## 退出时释放显存
+
+- 本机托管模型随 LocalInfer 停止。Linux 和 macOS 会为每个引擎建立独立进程组，宿主闪退后由组内守护进程请求退出，再清理同组残留进程。Windows 正常退出时停止直属进程，不保证闪退回收。关闭面板或刷新页面不等于停止插件。
+- 在「多机部署 → 部署方案」中，支持退出保护的 Linux 配方卡片有 **随 DSH 或插件停止** 开关，默认开启，逐配方保存。关闭后该部署继续占用 GPU，需手动停止。切换不会立即停机；只影响本次插件启动且身份仍匹配的实例及后续启动。上次保留的实例不会在重连时自动被接管。禁用或重新加载插件也会触发退出策略。
+- 仅连接的外部端点、复用的服务、独立 RPC Worker 不会被自动停止。SSH 托管模型需要配套新版 Agent 确认本次新建的实例，更新本机插件不会替换远端文件。守护进程同时被杀、子进程另建进程组、网络中断或身份无法核实时，退出回收可能不完整，请检查各节点状态并手动处理。
 
 ## 部署控制器
 
