@@ -1,6 +1,6 @@
 # dsh-localinfer · LocalInfer
 
-[English](README.md)
+[English](README.md) · [RC2 预发布版](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2) · [配方市场](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/README.zh-CN.md) · [投稿指南](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md)
 
 DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninfer、llama.cpp、Basalt、SGLang、vLLM 和单机 TensorFold。TensorFold 双机方案通过部署控制器管理镜像、模型与集群端点。LocalInfer 界面提供英语和简体中文。
 
@@ -43,7 +43,13 @@ DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninf
 
 ### 市场来源、更新与分享
 
-- 默认浏览本机缓存。随包的三个 v2 部署配方是通用 GGUF、通用 Basalt 和固定修订的 Qwen 示例。**配方市场 → 管理来源** 可离线导入 v2 目录 JSON，或手动添加公开的 `https://raw.githubusercontent.com/OWNER/REPO/REF/index.json`（地址模板）。不接受凭据、查询参数或重定向。不会为匹配上传本机清单。只在添加或刷新 GitHub 来源时向它请求目录。刷新失败保留旧缓存。
+RC2 已包含市场客户端，不需要另装市场 ZIP。进入 **模型库 → 配方市场 → 管理来源 → 添加 GitHub 来源**，粘贴以下地址，点击「添加并获取目录」：
+
+```text
+https://raw.githubusercontent.com/Yuanhang2024/dsh-localinfer-recipes/main/index.json
+```
+
+- 默认浏览本机缓存。随包的三个 v2 部署配方是通用 GGUF、通用 Basalt 和固定修订的 Qwen 示例。离线使用时，将[目录索引](https://github.com/Yuanhang2024/dsh-localinfer-recipes/releases/download/v1.0.0/index.json)的完整内容粘贴到「离线导入」，不能只粘贴单条配方。不接受凭据、查询参数或重定向。匹配时不上传本机清单。仅添加或刷新 GitHub 来源时联网读取目录；刷新失败保留旧缓存。
 - 仅信任已审阅来源。相同离线来源名代表替换整份目录，需确认。不同来源的同名配方互相独立；拒绝已记录的版本降级和同版本改写。目录只允许白名单数据，不接受命令或环境变量。来源名称与版本校验不是数字签名或作者认证。
 - 在 **已安装** 中预览升级。仅关联同来源、同配方和同预设的兼容新版本，比较旧默认值、本机修改和新版参数。不能安全迁移时需人工处理。确认只创建新实例，原实例、原预设和文件保留。**切回旧实例** 仅打开原配置，不自动切换服务、API 流量或还原已删除文件。
 - 在 **权重管理 → 已有实例 → 导出配方** 选择已保存的参数或具名预设。生成的是新草稿，只投影协议允许的数字，不含原名称、路径、密钥、GPU ID 或整条命令。分享前自行审阅。投稿时从 `recipes` 数组取出一个对象，设置公开 ID 与版本后提交目录仓库审核；插件不代为发布。
@@ -60,13 +66,13 @@ DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninf
 
 ## 安装和首次使用
 
-> 0.9.0-rc.2 是含配方市场的本地候选包。下方 GitHub 示例指向已发布的 0.7.1 **稳定版，不含配方组件**。试用候选版请使用本地归档。
+> [0.9.0-rc.2 预发布版](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2)含配方市场。0.7.1 **稳定版不含配方组件**。
 
 从旧版本升级时，请先手动停止需要回收的旧实例。新版不会自动接管已经在运行的服务。
 
-### 安装含内置配方的本地候选包
+### 安装含配方市场的预发布版
 
-核对候选包附带的 `SHA256SUMS` 后，在 **插件 → 添加插件** 中填写本地归档的绝对路径。桌面版也可以完全退出应用后，用桌面端的 `dsh` 安装：
+下载 [RC2 插件安装包](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0-rc.2/dsh-localinfer-0.9.0-rc.2.tgz)，核对 [SHA256SUMS](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0-rc.2/SHA256SUMS) 后，在 **插件 → 添加插件** 中填写本地归档的绝对路径。桌面版也可以完全退出应用后，用桌面端的 `dsh` 安装：
 
 ```sh
 dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.9.0-rc.2.tgz"

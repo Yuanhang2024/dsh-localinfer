@@ -1,6 +1,6 @@
 # dsh-localinfer · LocalInfer
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [RC2 pre-release](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2) · [Recipe Market](https://github.com/Yuanhang2024/dsh-localinfer-recipes) · [Submit a recipe](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md#english)
 
 LocalInfer is a native DSH plugin for managing inference models and deployments. It can host Radiance, Avalon, Ninfer, llama.cpp, Basalt, SGLang, vLLM, and single-node TensorFold locally. A separate deployment controller manages images, models, and cluster endpoints for two-node TensorFold deployments. The LocalInfer panel is available in English and Simplified Chinese.
 
@@ -43,7 +43,13 @@ Manual trials on one instance with different active named presets can be compare
 
 ### Sources, updates and sharing
 
-- Browsing uses the local cache. The three bundled v2 deployment recipes cover generic GGUF, generic Basalt and a pinned Qwen example. Under **Recipe market → Manage sources**, import a v2 catalog as offline JSON or add a public `https://raw.githubusercontent.com/OWNER/REPO/REF/index.json` URL (template). No credentials, queries or redirects. Matching does not upload inventory. GitHub is contacted for the catalog only on explicit add or refresh. Failed refreshes preserve the cache.
+The market client is included in RC2. Do not install the directory ZIP as a plugin. Open **Model library → Recipe market → Manage sources** and add this GitHub Raw URL:
+
+```text
+https://raw.githubusercontent.com/Yuanhang2024/dsh-localinfer-recipes/main/index.json
+```
+
+- Browsing uses the local cache. The three bundled v2 recipes cover generic GGUF, generic Basalt and a pinned Qwen example. For offline import, paste the entire [catalog](https://github.com/Yuanhang2024/dsh-localinfer-recipes/releases/download/v1.0.0/index.json), not a single recipe. No credentials, queries or redirects. Matching does not upload inventory. GitHub is contacted for the catalog only on explicit add or refresh. Failed refreshes preserve the cache.
 - Review the source yourself. Reusing an offline label replaces its whole catalog after confirmation. Different origins never cross-update. Recorded downgrades and changes under the same version are rejected. Catalogs cannot supply commands or environment variables. Source labels and version checks are not signatures or author verification.
 - Use **Installed** to preview compatible updates from the same source, recipe and preset. Compare old defaults, local changes and new settings. Unsafe migrations require manual review. A confirmed upgrade creates a separate instance. It preserves the original instance, presets and files. Opening the previous instance does not switch running services, redirect API traffic or restore deleted files.
 - Under **Weights → Existing instances → Export recipe**, select saved settings or a named preset. Review the resulting draft before sharing. Only allowed numerical settings are projected, not original names, paths, keys, GPU IDs or commands. For a contribution, extract one object from `recipes`, assign a public ID and version, and submit it for directory review. The plugin does not publish.
@@ -60,13 +66,13 @@ Templates do not include weights, images, controllers or toolchains. They do not
 
 ## Quickstart
 
-> 0.9.0-rc.2 is a local candidate with the recipe market. The GitHub examples below install the published stable version 0.7.1 **without the recipes component**. Use the local tarball to try the candidate.
+> [0.9.0-rc.2](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2) includes the recipe market. The stable release 0.7.1 **does not include Recipes**.
 
 Before upgrading, manually stop any older instances you want to shut down. The new version does not take ownership of services already running.
 
-### Install the local candidate with bundled recipes
+### Install the pre-release with bundled recipes
 
-Verify the candidate against the accompanying `SHA256SUMS` and enter its absolute archive path under **Plugins → Add plugin**. Alternatively, fully quit Desktop and use the Desktop CLI:
+Download the [RC2 plugin archive](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0-rc.2/dsh-localinfer-0.9.0-rc.2.tgz), verify it against [SHA256SUMS](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0-rc.2/SHA256SUMS) and enter its absolute path under **Plugins → Add plugin**. Alternatively, fully quit Desktop and use the Desktop CLI:
 
 ```sh
 dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.9.0-rc.2.tgz"

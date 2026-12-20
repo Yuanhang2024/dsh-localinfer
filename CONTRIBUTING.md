@@ -1,5 +1,7 @@
 # 贡献指南
 
+**只想投稿配方？** 请到[独立配方市场](https://github.com/Yuanhang2024/dsh-localinfer-recipes)，按[中英文投稿指南](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md)提交一个配方 JSON，不必修改插件代码，也不要提交本地生成的索引。下文面向插件开发者。
+
 在插件目录中使用 Linux、Node.js 24 和 npm。核心测试使用临时目录、CPU 测试程序和 IPv6 环回地址。构建测试还需要 Python 3（含 `venv` 和 `ensurepip`）、CMake、Ninja、C/C++ 编译器、tar、libseccomp 和 OpenSSH。
 
 ```sh
@@ -53,6 +55,6 @@ npm run test:perf
 npm run check:package
 ```
 
-GitHub Actions 使用相同的导出和检查命令。源码导出收录运行库、贡献文档、测试夹具与 CI 配置。本机截图、浏览器配置和机器验收产物存放在导出范围之外。
+GitHub Actions 验证源码导出、核心测试和发行包；性能预算请在本地运行 `npm run test:perf`。源码导出收录运行库、贡献文档、测试夹具与 CI 配置。本机截图、浏览器配置和机器验收产物存放在导出范围之外。
 
 维护参数表时，可用所选运行时的 `--help` 核对参数名和能力，再用 LocalInfer 自己的简短说明描述配置用途。高级选项可以只保留参数名和分组。 [参数来源](PROVENANCE.md)
