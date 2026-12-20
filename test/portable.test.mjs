@@ -60,7 +60,14 @@ function faultyIPv6(attempts, code) {
 
 test('a fresh workspace exposes an empty authenticated model catalog on loopback', async t => {
   const { store, manager, gateway } = fixture(t)
+  assert.deepEqual(store.value.models, [])
+  assert.deepEqual(store.value.archivedModels, [])
   assert.deepEqual(store.value.runtimes, [])
+  assert.deepEqual(store.value.nodes.map(node => [node.id, node.kind]), [['local', 'local']])
+  assert.deepEqual(store.value.deploymentLaunchProfiles ?? {}, {})
+  for (const key of ['pinnedModelIds', 'modelRoots', 'hiddenBackends', 'recommendationSources']) {
+    assert.deepEqual(store.value.settings[key], [])
+  }
   assert.deepEqual(manager.loadedCatalog(), [])
   await gateway.listen()
   assert(['::1', '127.0.0.1'].includes(gateway.host))

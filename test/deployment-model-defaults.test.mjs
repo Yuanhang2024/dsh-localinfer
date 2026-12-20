@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import { applyDeploymentModelDefaults, deploymentRecipeDefaults, needsDeploymentDefaults, readEndpointModelDefaults } from '../lib/deployment-model-defaults.js'
 import { InferenceGateway } from '../lib/gateway.js'
 
-const id = 'glm53-flash'
-const endpoint = 'http://127.0.0.1:18322'
+const id = 'fixture-glm'
+const endpoint = 'http://127.0.0.1:18081'
 const row = {
   id, endpoint, modelCapabilities: {
     contextMode: 'auto', contextWindow: 1048576, parallel: 4, defaultMaxTokens: 131072,

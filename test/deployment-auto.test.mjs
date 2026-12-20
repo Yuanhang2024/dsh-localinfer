@@ -58,7 +58,7 @@ function fixture(t, kind = 'mia') {
   const f = { manager: null, store, receipt, install, script, row, plan, calls: [], launches: [], probes: [],
     state: 'stopped', available: [110.8, 118], report: {}, stopCalls: 0, clock: 5000, source: 'a',
     defaults: { ...capacity, API_KEY: secret, ...(mia ? { ...protections, SESSIONS: true, SESSION_RAM_MIB: 256,
-      POOL_TOKENS: 2097152, KV_SPLIT: false, IMAGE_ID: image, RECIPE_REVISION: 'revision-a' }
+      POOL_TOKENS: 3145728, KV_SPLIT: false, IMAGE_ID: image, RECIPE_REVISION: 'revision-a' }
       : { PARALLEL: native ? 4 : 16, TENSORFOLD_MEMORY_RESERVE_GIB: native ? 14.5 : 10 }) } }
   const manager = f.manager = new NinferManager({ store, hardwareProbe: async () => { throw new Error('no GPU access') },
     fetchImpl: async url => {
@@ -229,8 +229,8 @@ test('real node-probe contract with an offline SSH runner and a 198 GiB body use
   const pair = { ranks: [{ host: 'host-0' }, { host: 'host-1' }] }
   const recipe = await f.editor.recipeLoader()
   const input = { manager: { cluster }, mode: 'mia', spec: { nodeIds: f.row.nodeIds }, pair, profile: f.store.value.models[0],
-    row: { ...f.row, files: [{ size: 212950925959 }] }, recipe, saved: {}, installation: f.receipt,
-    plan: { ...f.plan, downloadAssets: [{ bytesTotal: 203080551181 }] } }
+    row: { ...f.row, files: [{ size: 198 * GiB + 1 }] }, recipe, saved: {}, installation: f.receipt,
+    plan: { ...f.plan, downloadAssets: [{ bytesTotal: 192 * GiB }] } }
   const result = { reasons: [], warnings: [] }
   const preview = async values => ({ report: { dryRun: true, context: values.CONTEXT, poolTokens: values.POOL_TOKENS,
     defaultMaxTokens: values.MAX_TOKENS, vision: values.VISION, parallel: values.PARALLEL,

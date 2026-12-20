@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { DeploymentLaunchEditor } from '../lib/deployment-launch.js'
 
-const row = { id: 'tp2', repo: 'test/tp2', revision: 'abcd', endpoint: 'http://127.0.0.1:18346', remoteModelId: 'tp2-real', launchRecipe: { kind: 'mia-tensorfold-tp2' } }
+const row = { id: 'tp2', repo: 'test/tp2', revision: 'abcd', endpoint: 'http://127.0.0.1:49002', remoteModelId: 'tp2-fixture', launchRecipe: { kind: 'mia-tensorfold-tp2' } }
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'localinfer-launch-'))

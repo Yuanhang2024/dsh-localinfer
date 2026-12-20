@@ -139,7 +139,7 @@ test('weight mode archives removed primary groups and retains shared and protect
   symlinkSync(hiddenWeight, join(checkpoint, 'model.safetensors'))
   manager.deployments = { root, plan: () => ({ models: [], downloadAssets: [{ downloadRoot: checkpoint, files: [{ path: 'model.safetensors' }] }] }) }
   const linked = model('checkpoint-alias', pkg.record.id, { artifactPath: hiddenWeight })
-  const protectedModels = ['GLM-5.3', 'DeepSeek V4.1 Flash 1017', 'Qwen3.8 Flash Next'].map((name, index) => model('protected-' + index, pkg.record.id, { name }))
+  const protectedModels = ['GLM-5.3', 'DeepSeek V4.1 Flash 1017', 'Qwen-3.8-FN'].map((name, index) => model('protected-' + index, pkg.record.id, { name }))
   const plan = preview(service, [pkg.record.id], true)
   const selected = plan.models.flatMap(row => row.assets.filter(asset => asset.selected))
   assert.deepEqual(selected.map(row => row.path), [first, second])

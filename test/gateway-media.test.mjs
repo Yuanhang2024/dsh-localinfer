@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {InferenceGateway,hasExternalMedia} from '../lib/gateway.js'
 
 function setup(){
-  const model={id:'example',nodeId:'deployment-deepseek41-flash-1017',engineType:'llamacpp',reasoningMode:'none',options:{alias:'example'}}
+  const model={id:'example',nodeId:'deployment-fixture-media',engineType:'llamacpp',reasoningMode:'none',options:{alias:'example'}}
   let leases=0,forwards=0
   const manager={store:{token:'local-test-token'},config:{settings:{routerPort:0},models:[model]},log(){},catalog(){return[model]},
     async lease(){leases++;return {model,baseURL:'http://[::1]:1',apiKey:'',release(){}}},

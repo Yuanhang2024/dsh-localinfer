@@ -431,17 +431,17 @@ function deploymentsFixture() {
     policy: { family: 'IPv6', fallback: false },
     topology: {
       nodes: [
-        { id: 'spark-1', name: 'Spark 01', hostname: 'spark-01.local', status: 'online', memoryKind: 'unified', memoryTotalBytes: 121.69 * GiB, memoryAvailableBytes: 40 * GiB },
-        { id: 'spark-2', name: 'Spark 02', hostname: 'spark-02.local', status: 'online', memoryKind: 'unified', memoryTotalBytes: 121.69 * GiB, memoryAvailableBytes: 100 * GiB, storageAvailableBytes: 3400 * GiB },
+        { id: 'spark-1', name: 'Spark 01', hostname: 'spark-01.local', status: 'online', memoryKind: 'unified', memoryTotalBytes: 127.25 * GiB, memoryAvailableBytes: 40 * GiB },
+        { id: 'spark-2', name: 'Spark 02', hostname: 'spark-02.local', status: 'online', memoryKind: 'unified', memoryTotalBytes: 127.25 * GiB, memoryAvailableBytes: 100 * GiB, storageAvailableBytes: 3400 * GiB },
       ],
       links: [
-        { id: 'cx7-1', name: 'CX7 01', speedGbps: 200, measuredGbps: 99.3, transport: 'IPv6 RoCE v2', status: 'up' },
-        { id: 'cx7-2', name: 'CX7 02', speedGbps: 200, measuredGbps: 99.33, transport: 'IPv6 RoCE v2', status: 'up' },
+        { id: 'cx7-1', name: 'CX7 01', speedGbps: 200, measuredGbps: 87.5, transport: 'IPv6 RoCE v2', status: 'up' },
+        { id: 'cx7-2', name: 'CX7 02', speedGbps: 200, measuredGbps: 87.75, transport: 'IPv6 RoCE v2', status: 'up' },
       ],
     },
     models: [
-      { id: 'glm/5.3', name: 'GLM-5.3 Flash', repo: 'example/GLM-5.3-Flash', revision: 'abcdef0123456789', format: 'EXL3', quantization: 'backend-selected', engine: 'TensorFold', placement: ['spark-1', 'spark-2'], status: 'downloading', stage: 'downloading', bytesDone: GiB, bytesTotal: 4 * GiB, filesDone: 1, filesTotal: 4, sha256Verified: false, actions: ['pause'], contextWindow: 65536, port: 19001, notes: ['由后端提供的部署说明'] },
-      { id: 'qwen-next', name: 'Qwen3.8 Flash Next', repo: 'example/Qwen3.8-Flash-Next', revision: 'qwen-revision', format: 'NVFP4', engine: 'backend-engine', placement: '双机', status: 'downloaded', bytesDone: 8 * GiB, bytesTotal: 8 * GiB, filesDone: 8, filesTotal: 8, sha256Verified: true, actions: ['start'] },
+      { id: 'glm/5.3', name: 'GLM Sample', repo: 'example/GLM-Sample', revision: 'abcdef0123456789', format: 'EXL3', quantization: 'backend-selected', engine: 'TensorFold', placement: ['spark-1', 'spark-2'], status: 'downloading', stage: 'downloading', bytesDone: GiB, bytesTotal: 4 * GiB, filesDone: 1, filesTotal: 4, sha256Verified: false, actions: ['pause'], contextWindow: 65536, port: 49003, notes: ['由后端提供的部署说明'] },
+      { id: 'qwen-next', name: 'Qwen Sample', repo: 'example/Qwen-Sample', revision: 'qwen-revision', format: 'NVFP4', engine: 'backend-engine', placement: '双机', status: 'downloaded', bytesDone: 8 * GiB, bytesTotal: 8 * GiB, filesDone: 8, filesTotal: 8, sha256Verified: true, actions: ['start'] },
       { id: 'deepseek-exp', name: 'DeepSeek V4.1 Flash1017', status: 'blocked', stage: 'blocked', bytesDone: 0, bytesTotal: 12 * GiB, filesDone: 0, filesTotal: 12, actions: [], error: { message: '双机适配尚未验收' }, notes: ['原始方案需要 4 机，双机量化与 Engram 分层为实验方案。'] },
     ],
     updatedAt: '2026-10-29T14:00:00+08:00',
@@ -453,7 +453,7 @@ function effectiveDeploymentsFixture() {
   data.schemaVersion = 2; data.effectivePlan = { id: 'deployment-plan', source: '/fixture/current/deployment-plan.json', updatedAt: '2026-11-11T00:00:00Z', observedAt: '2026-11-16T04:00:00Z' };
   for (const model of data.models) Object.assign(model, { backendId: 'tensorfold', authority: { kind: 'production-bound', source: '/fixture/current/deployment-plan.json', updatedAt: '2026-11-11T00:00:00Z', controllerSource: '/fixture/controller.py' }, runtime: { selected: true, installed: true, version: '1.1.9', imageTag: 'tensorfold-glm:1104-current', imageId: 'fixture-image', bindingStatus: 'bound', installedAt: '2026-11-06T00:00:00Z', wholeModelInferencePassed: false }, artifacts: { localPresent: true, complete: true, missingCount: 0, checkedAt: '2026-11-16T04:00:00Z', verifiedAt: '2026-10-29T00:00:00Z', verificationSource: '/fixture/checksum-receipt.json' }, live: { status: 'offline', checkedAt: '2026-11-16T04:00:00Z', endpointHealthy: false, source: '/v1/models' }, benchmark: { status: 'not_run', checkedAt: null, source: null }, acceptance: null, history: [], actionBlockers: [] });
   const deep = data.models[2]; Object.assign(deep, { repo: 'Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw', revision: '45ee-current', engine: 'TensorFold native1.0.2 / Mia TP2 EXL3', format: 'safetensors', quantization: 'EXL3 EAQ 2.9 bpw', contextWindow: 32768, port: 18326, status: 'blocked', stage: 'preparation_required', actions: ['start', 'test'], authority: { kind: 'benchmark-candidate', source: '/fixture/current/deployment-plan.json' }, runtime: { selected: false, installed: true, version: '1.0.2', imageTag: 'tensorfold-dsv41:mia-tp2', bindingStatus: 'pending', wholeModelInferencePassed: false }, benchmark: { status: 'passed', checkedAt: '2026-11-11T00:00:00Z', source: '/fixture/benchmark/RESULTS-SUMMARY.json', contextWindow: 32768, parallel: 1, physicalRanks: [{ logicalRank: 0, host: 'worker' }, { logicalRank: 1, host: 'head' }] }, actionBlockers: [{ action: 'start', code: 'MIA_PREPARATION_REQUIRED', message: 'Production worker-leader binding is pending' }, { action: 'test', code: 'MIA_PREPARATION_REQUIRED', message: 'Production worker-leader binding is pending' }], history: [{ kind: 'retired-model', source: '/fixture/deletion-result.json', repo: 'legacy/DeepSeek-1017-GGUF', revision: 'old', weightsDeletedAt: '2026-11-10T00:00:00Z', deletionReceipt: '/fixture/deletion-result.json' }] });
-  data.topology.links = [{ id: 'rail0', name: 'RoCE rail 0', speedGbps: 200, status: 'historical', historicalMeasurement: { measuredGbps: 99.3, observedAt: '2026-10-29T00:00:00Z', source: '/fixture/old-link-test.json' } }];
+  data.topology.links = [{ id: 'rail0', name: 'RoCE rail 0', speedGbps: 200, status: 'historical', historicalMeasurement: { measuredGbps: 87.5, observedAt: '2026-10-29T00:00:00Z', source: '/fixture/old-link-test.json' } }];
   return data;
 }
 
@@ -465,7 +465,7 @@ function attachDeployments(api, initial = deploymentsFixture()) {
 
 test('structured node health errors are confined to the nodes section and stay renderable', async () => {
   const data = fixture();
-  data.nodes = [{ id: 'spark-b', name: '远端 TensorFold Spark', kind: 'ssh', health: { status: 'offline', error: { code: 'SSH_AGENT_FAILURE', message: '远端状态读取失败' } }, models: [], capabilities: {} }];
+  data.nodes = [{ id: 'demo-peer-b', name: '远端 TensorFold Spark', kind: 'ssh', health: { status: 'offline', error: { code: 'SSH_AGENT_FAILURE', message: '远端状态读取失败' } }, models: [], capabilities: {} }];
   const { controller, exports, React, render } = setup(data);
   await controller.refresh();
   const view = () => render(React.createElement(exports.Studio, { controller }));
@@ -474,7 +474,7 @@ test('structured node health errors are confined to the nodes section and stay r
   unique(view(), 'data-multi-section', 'nodes').props.onClick();
   const tree = view();
   assert.ok(element(tree, (node) => node.props.className === 'ninfer-studio'));
-  const error = element(unique(tree, 'data-multi-node', 'spark-b'), node => node.props.className === 'ninfer-node-error');
+  const error = element(unique(tree, 'data-multi-node', 'demo-peer-b'), node => node.props.className === 'ninfer-node-error');
   assert.match(strings(error), /远端状态读取失败/);
   assert.equal(typeof error.props.title, 'string');
   const health = element(tree, (node) => String(node.props.className || '').includes('ninfer-node-health--offline'));
@@ -1952,7 +1952,7 @@ test('the deployment tab remains available without runtime models and missing AP
   element(tree, (node) => node.props.id === 'ninfer-tab-deployments').props.onClick(); await flush(); tree = view();
   assert.equal(element(tree, (node) => node.props.role === 'tabpanel').props.id, 'ninfer-pane-deployments');
   const cards = elements(tree, (node) => node.props.className === 'ninfer-deploy-model'); assert.equal(cards.length, 0);
-  assert.doesNotMatch(strings(tree), /GLM-5.3 Flash|Qwen3.8 Flash Next|DeepSeek V4.1 Flash1017/);
+  assert.doesNotMatch(strings(tree), /GLM Sample|Qwen Sample|DeepSeek V4.1 Flash1017/);
   assert.match(strings(tree), /尚无已读取的部署目标/);
   assert.match(strings(tree), /尚未提供多机部署 API/);
   assert.equal(elements(tree, (node) => node.props['data-deployment-action']).length, 0);
@@ -2066,8 +2066,8 @@ test('deployment cards render real versions, node capacities, separate measured 
   const topology = element(view(), node => node.props['data-deployment-topology']);
   assert.equal(topology.type, 'details'); assert.equal(topology.props.open, true);
   assert.equal(elements(view(), node => node.props['data-deployment-id']).length, 0);
-  assert.match(strings(topology), /121.69 GiB/); assert.match(strings(topology), /100 GiB/); assert.match(strings(topology), /3,400 GiB/);
-  assert.match(strings(topology), /99.3 Gb\/s/); assert.match(strings(topology), /99.33 Gb\/s/); assert.match(strings(topology), /200 Gb\/s/);
+  assert.match(strings(topology), /127\.25 GiB/); assert.match(strings(topology), /100 GiB/); assert.match(strings(topology), /3,400 GiB/);
+  assert.match(strings(topology), /87\.5 Gb\/s/); assert.match(strings(topology), /87\.75 Gb\/s/); assert.match(strings(topology), /200 Gb\/s/);
   unique(view(), 'data-multi-section', 'plans').props.onClick();
   const deep = deploymentRecords(view, 'deepseek-exp');
   assert.match(strings(deep), /Engram 分层为实验方案/);
@@ -2077,7 +2077,7 @@ test('deployment cards render real versions, node capacities, separate measured 
   assert.equal(details.type, 'section');
   assert.equal(details.props['aria-label'], '诊断与验收');
   assert.match(strings(details), /abcdef0123456789/); assert.match(strings(records), /backend-selected/); assert.match(strings(records), /65,536 tokens/);
-  assert.equal(element(records, node => node.type === 'a' && strings(node).includes('GLM')).props.href, 'https://huggingface.co/example/GLM-5.3-Flash');
+  assert.equal(element(records, node => node.type === 'a' && strings(node).includes('GLM')).props.href, 'https://huggingface.co/example/GLM-Sample');
   assert.equal(element(details, (node) => node.props['data-deployment-action'] === 'start').props.disabled, true);
   for (const page of [tree, topology, deep, records]) {
     assert.doesNotMatch(strings(page), /400 Gb\/s|243.38 GiB|已部署/);
@@ -2484,7 +2484,7 @@ test('effective deployment targets follow returned ids without synthesizing old 
   assert.deepEqual(json(exports.deploymentCards(null)), []);
   const tree = render(React.createElement(exports.DeploymentsView, { controller, state: controller.getSnapshot() }));
   assert.equal(elements(tree, node => node.props.className === 'ninfer-deploy-model').length, 2);
-  assert.match(strings(tree), /Future production target/); assert.doesNotMatch(strings(tree), /Qwen3.8 Flash Next/);
+  assert.match(strings(tree), /Future production target/); assert.doesNotMatch(strings(tree), /Qwen Sample/);
   assert.match(strings(tree), /当前有效计划/); assert.match(strings(tree), /\/fixture\/current\/deployment-plan.json/); controller.dispose();
 });
 
@@ -2542,7 +2542,7 @@ test('historical link measurements and small-file network exceptions carry their
   assert.match(strings(view()), /权重 IPv6 · 小文件依授权/); assert.doesNotMatch(strings(view()), /仅 IPv6 · 禁止回退/);
   unique(view(), 'data-multi-section', 'topology').props.onClick();
   const tree = view();
-  assert.match(strings(tree), /历史测量/); assert.match(strings(tree), /2026\/10\/29/); assert.match(strings(tree), /99.3 Gb\/s/); assert.match(strings(tree), /\/fixture\/old-link-test.json/);
+  assert.match(strings(tree), /历史测量/); assert.match(strings(tree), /2026\/10\/29/); assert.match(strings(tree), /87\.5 Gb\/s/); assert.match(strings(tree), /\/fixture\/old-link-test.json/);
   controller.dispose();
 });
 
@@ -3276,7 +3276,7 @@ test('an API connection card saves only registered settings; data returned by th
 
 test('a selection cannot auto-run, fall back on a changed version, or leak across model IDs', async t => {
   const data=localinferFixture(),id='llamacpp-profile',other='sglang-profile';
-  const preset={name:'one',updatedAt:'2026-12-18T05:32:10.917Z'};
+  const preset={name:'one',updatedAt:'2026-01-01T00:00:00.001Z'};
   for (const m of data.models.filter(m=>[id,other].includes(m.id))) Object.assign(m,{launchPresets:[preset], launchScript:'fixture'});
   const {controller,api,exports,React,render}=setup(data); t.after(()=>controller.dispose());
   await controller.refresh();controller.openModel(id);
@@ -3286,7 +3286,7 @@ test('a selection cannot auto-run, fall back on a changed version, or leak acros
   assert.equal(Object.keys(controller.getSnapshot().presetChoices).length,1);
   controller.openModel(other);
   assert.equal(element(card(),n=>n.props['data-preset-switch']===other).props.value,'');
-  api.data.models.find(m=>m.id===id).launchPresets[0].updatedAt='2026-12-18T05:32:11.917Z';
+  api.data.models.find(m=>m.id===id).launchPresets[0].updatedAt='2026-01-01T00:00:01.001Z';
   await controller.refresh(true);controller.openModel(id);
   assert.match(strings(card()),/预设已变化/);
   assert.equal(await controller.startModel(id),false);
@@ -3299,8 +3299,8 @@ test('a selection cannot auto-run, fall back on a changed version, or leak acros
 test('single-node library and pins exclude deployments and distributed RPC while retaining standalone models', async () => {
   const data = catalogFixture();
   data.models.push({ ...data.models[0], id: 'distributed', name: 'Distributed Mango', deploymentId: 'mango', connectMode: 'endpoint', nodeId: 'deployment-mango' },
-    { ...data.models[0], id: 'sharded', name: 'RPC Orange', rpcNodeIds: ['spark-b'] },
-    { ...data.models[0], id: 'standalone', name: 'Single Apple', nodeId: 'spark-b' });
+    { ...data.models[0], id: 'sharded', name: 'RPC Orange', rpcNodeIds: ['demo-peer-b'] },
+    { ...data.models[0], id: 'standalone', name: 'Single Apple', nodeId: 'demo-peer-b' });
   data.settings.pinnedModelIds = ['distributed', 'sharded', 'standalone'];
   const { controller, exports, React, render } = setup(data);
   try {
@@ -3326,7 +3326,7 @@ test('manual RPC addresses and registered workers resolve to the same machine gr
   const managed = data.models.find(model => model.id === 'gguf-1');
   manual.options.rpc = '  [fd00::2]:5533  ';
   managed.rpcNodeIds = ['worker'];
-  const preset={name:'RPC pair',updatedAt:'2026-12-18T05:32:10.917Z'};
+  const preset={name:'RPC pair',updatedAt:'2026-01-01T00:00:00.001Z'};
   managed.launchPresets=[preset];
   data.settings.pinnedModelIds = [manual.id];
   const { controller, api, exports, React, render } = setup(data);

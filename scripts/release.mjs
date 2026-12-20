@@ -4,6 +4,9 @@ import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, m
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRecipeBook } from '../lib/recipes.js'
+import { validateCatalog } from '../lib/recipe-schema.js'
+import { parseCurated } from '../lib/curated-schema.js'
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 const packageFiles = ['CONTRIBUTING.md', 'PROVENANCE.md', 'README.md', 'README.zh-CN.md', 'cordis.patch.yml', 'package.json',
@@ -33,7 +36,22 @@ function matchingFiles(directory, pattern) {
 }
 
 function runtimeFiles() {
-  return [...matchingFiles('lib', /^[a-z][a-z0-9-]*\.(?:js|mjs|json|css)$/), 'lib/deployment-guard.py']
+  // Never discover JSON by extension: a developer may have copied a profile or
+  // a private preset beside the runtime. Source exports use the same boundary.
+  return [...matchingFiles('lib', /^[a-z][a-z0-9-]*\.(?:js|mjs)$/), 'lib/deployment-guard.py', 'lib/style.css',
+    'lib/builtin-recipes.json', 'lib/curated-builtin.json', 'lib/llama-schema.json', 'lib/locale-en.json', 'lib/schema.json']
+}
+
+function checkCatalogs(directory) {
+  const read = path => readFileSync(regularFile(path, directory), 'utf8')
+  // A private launch profile must not ship under an otherwise public filename.
+  try {
+    createRecipeBook(JSON.parse(read('recipes/catalog.json')))
+    validateCatalog(JSON.parse(read('lib/builtin-recipes.json')))
+    parseCurated(read('lib/curated-builtin.json'))
+  } catch {
+    throw new Error('Invalid bundled recipe data. Check the public schemas before exporting.')
+  }
 }
 
 function exportSource(destination) {
@@ -54,6 +72,7 @@ function exportSource(destination) {
     'test/fixtures/engine.mjs',
   ].sort()
   for (const path of files) regularFile(path)
+  checkCatalogs(root)
   mkdirSync(output, { mode: 0o755 })
   for (const path of files) {
     const target = join(output, path)
@@ -64,6 +83,7 @@ function exportSource(destination) {
 }
 
 function checkPackage({ directory = root, packDestination, env = process.env } = {}) {
+  checkCatalogs(directory)
   const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
   for (const field of ['os', 'cpu', 'libc']) {
     if (Object.hasOwn(manifest, field)) throw new Error(`The shared plugin package must omit the ${field} selector.`)

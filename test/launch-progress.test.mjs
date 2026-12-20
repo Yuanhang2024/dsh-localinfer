@@ -11,11 +11,11 @@ import { launchPhase, safeLaunchMessage, setLaunchPhase, watchLaunch } from '../
 const GiB = 2 ** 30, id = 'pair', image = 'pinned-image', secret = 'never-echo-fixture'
 const hosts = ['primary', 'peer']
 const limits = { MIN_AVAIL_GIB: 110, FLOOR_GIB: 5, FLOOR_HARD_GIB: 4, SERVE_DIP_GIB: 2, MEMGUARD_GIB: 2.5, MEMGUARD_HARD_GIB: 1 }
-const large = { CONTEXT: 1048576, PARALLEL: 2, POOL_TOKENS: 1572864, MAX_TOKENS: 131072, VISION: false }
+const large = { CONTEXT: 1048576, PARALLEL: 2, POOL_TOKENS: 1835008, MAX_TOKENS: 65536, VISION: false }
 const settings = { ...large, SESSIONS: false, PF_4K: true }
-const poolFailure = 'error: kv: rank 0: a 2.62 GiB pool leaves 3.67 GiB at the worst measured serving point ' +
-  '(MemAvailable 8.54 now - boot growth 0.25 - serving dip 2.00), under the 4.0 GiB hard floor (TF_DSV41_FLOOR_HARD_GIB); ' +
-  'the largest pool that fits: 1,374,736 tokens (1,374,720 in whole pages; TF_DSV41_POOL_TOKENS)'
+const poolFailure = 'error: kv: rank 0: a 3.06 GiB pool leaves 3.50 GiB at the worst measured serving point ' +
+  '(MemAvailable 8.81 now - boot growth 0.25 - serving dip 2.00), under the 4.0 GiB hard floor (TF_DSV41_FLOOR_HARD_GIB); ' +
+  'the largest pool that fits: 1,536,016 tokens (1,536,000 in whole pages; TF_DSV41_POOL_TOKENS)'
 const privateData = value => assert.doesNotMatch(JSON.stringify(value), /never-echo-fixture|TF_DSV|--set|private-command|Bearer |launch_localinfer|\.log|bytes|argv|\.sh\b/i)
 
 function directory(t) {
@@ -32,7 +32,7 @@ function directory(t) {
 // all control, hardware, credential, process and network boundaries stubbed.
 async function fixture(t, values = settings) {
   const root = directory(t), stage = join(root, 'fixture'), helper = join(stage, 'launch_localinfer.sh')
-  const row = { id, nodeIds: ['local', 'remote'], files: [{ size: 212950925959 }], repo: 'fixture/repo', revision: 'a',
+  const row = { id, nodeIds: ['local', 'remote'], files: [{ size: 198 * GiB + 1 }], repo: 'fixture/repo', revision: 'a',
     endpoint: 'http://127.0.0.1:17890', remoteModelId: id, launchRecipe: { kind: 'mia-tensorfold-tp2', root: 'fixture' } }
   const plan = { models: [row], topology: { nodes: row.nodeIds.map((id, rank) => ({ id, hostname: hosts[rank], memoryAvailableBytes: 999 * GiB })) },
     modelUpgradeTargets: { [id]: { TP: 2, imageId: image, recipeCommit: 'pinned-recipe', rankPhysicalHosts: hosts, runtimeInstallRecord: 'record' } } }
@@ -271,11 +271,11 @@ test('only allowlisted live phases survive in memory, then a failed exit surface
   appendFileSync(f.log, `[5/5] Smoke test: ${secret}\n`)
   await stage('health')
   appendFileSync(f.log, `${secret.repeat(8192)}\nMia 1214: Monitored launch failed. See /${secret}\n`)
-  writeFileSync(join(run, 'rank0-failure.log'), `2026-12-18T06:16:11.101049995Z ${poolFailure}\nBearer ${secret}\n`)
+  writeFileSync(join(run, 'rank0-failure.log'), `2026-01-01T00:00:00.123456789Z ${poolFailure}\nBearer ${secret}\n`)
   const failed = await f.end()
   assert.equal(failed.status, 'error')
   assert.equal(failed.progress.stage, 'failed')
-  assert.match(failed.error, /Rank 0.*1572864.*3.67 GiB.*4.00 GiB.*1374720.*缩小/)
+  assert.match(failed.error, /Rank 0.*1835008.*3\.50 GiB.*4\.00 GiB.*1536000.*缩小/)
   assert.equal(safeLaunchMessage(failed.error), failed.error)
   assert.equal(safeLaunchMessage(`${failed.error} ${secret}`), undefined)
   privateData(failed)

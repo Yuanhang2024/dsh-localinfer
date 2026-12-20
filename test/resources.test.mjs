@@ -55,6 +55,13 @@ const ggufMetadata=arch=>[
   [`${arch}.expert_count`,256],[`${arch}.expert_used_count`,8],
 ]
 
+test('a fallback architecture needs a family and size, not a private alias or quantization label',()=>{
+  const probe = name => estimate(model({name,modelConfig:undefined})).configSource
+  for (const name of ['demo-local','Bonsai-PQ2','Qwen3.5-127B']) assert.equal(probe(name),'unknown')
+  for (const name of ['Bonsai 27B','Qwen3.5_27B_Q4']) assert.equal(probe(name),'known-27b-layout-assumption')
+  assert.equal(estimate(model({name:'Bonsai 27B'})).configSource,'provided-model-config')
+})
+
 test('closed native KV profiles include asymmetric code and scale planes',()=>{
   // Independent physical inventories for D256: int8 K/V = (256 codes + 4*2 scales)*2.
   const expected={bf16:1024,int8:528,fp8:516,nvfp4:288,k8v4:402,rk8v4:408,rk4v4:280,'rk4v4-e8':280,'rk2v4-e8':216}

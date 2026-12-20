@@ -6,13 +6,13 @@ LocalInfer is a native DSH plugin for managing inference models and deployments.
 
 ## Screenshots
 
-These earlier DSH captures are cropped and host identifiers are hidden. Select an image to enlarge it. Layout, options and readings may differ in the current build.
+These screenshots show an earlier version in DSH. Device identifiers, resource readings and personal settings have been cropped or masked. Select an image to enlarge it. The current interface may differ.
 
 | Model library and memory budget | Engine parameters and context |
 | :---: | :---: |
-| [![Dark model library with measured memory, estimated usage and backend filters](docs/screenshots/library.png)](docs/screenshots/library.png) | [![Searchable engine settings for context size, KV and RoPE](docs/screenshots/parameters.png)](docs/screenshots/parameters.png) |
+| [![Dark model library with a resource budget, backend filters and search](docs/screenshots/library.png)](docs/screenshots/library.png) | [![Searchable engine settings for context size, KV and RoPE](docs/screenshots/parameters.png)](docs/screenshots/parameters.png) |
 | **Local model import** | **Two-node deployment and links** |
-| [![Light import form for SGLang runtime, devices and launch options](docs/screenshots/import.png)](docs/screenshots/import.png) | [![Two Spark nodes showing available memory, storage and link speeds](docs/screenshots/topology.png)](docs/screenshots/topology.png) |
+| [![Light import form for SGLang runtime, devices and launch options](docs/screenshots/import.png)](docs/screenshots/import.png) | [![Two-node topology with resource and link speed fields](docs/screenshots/topology.png)](docs/screenshots/topology.png) |
 
 ## Enable or disable LocalInfer
 
@@ -27,7 +27,7 @@ If DSH reports a page sync failure, select **Retry this page**. Check the status
 | Component | Purpose |
 | --- | --- |
 | LocalInfer · Local inference | The model library, engines, nodes and runtime management work independently of either skill. |
-| Recipes and market `localinfer-recipes` | Select a recipe and preset by weight in the **Model library**, then preview a new instance. **Engine management → Bundled recipes** still offers build drafts and tuning for matching deployments. |
+| Recipes and market `localinfer-recipes` | Select a recipe and preset by weight in the **Model library**, then preview a new instance. Use **Engine management → Bundled recipes** for build drafts or save a new preset for a compatible deployment. |
 | Deployment skill `localinfer-deploy` | Ask AI to hand off a local deployment. `localinfer_handoff` lists registered runtimes or proposes a local model import. |
 | Maintenance skill `localinfer-maintain` | `localinfer_review` lists model IDs and statuses, distinguishes saved from loaded public tuning fields and can suggest a delta for supported local, non-RPC models. |
 
@@ -79,9 +79,9 @@ Open **Model library → Recipe market → Upstream projects** to browse project
 - Explicit refresh reads only the market's fixed public `index-v3.json`, not the authors' code. An unpublished, unreachable or rejected update leaves the local view available. Cache warnings disable refresh and template navigation. A withdrawal hides the entry on the next successful update; it does not delete existing models, deployments or settings.
 - For corrections, withdrawals or ownership claims use [market Issues](https://github.com/Yuanhang2024/dsh-localinfer-recipes/issues) with an entry ID and public evidence only. Claims require maintainer review.
 
-### Existing build and multi-node templates
+### Bundled build and tuning templates
 
-The catalog ships offline in the same package. No additional repository, installation or AI is required. Disabling this component removes recipe shortcuts, not filled drafts, jobs, presets or deployments. Manual builds, launches and exit protection remain with Studio.
+The package includes public templates, not the developer’s personal presets, model inventory, node addresses or run history. Templates work offline without a separate install or AI. Disabling Recipes leaves drafts, jobs, presets and deployments intact. Manual builds, launches and exit protection remain with Studio.
 
 - **Source builds:** choose **Fill build draft**. llama.cpp and Basalt include a commit and archive SHA-256 for optional source fetching. Ninfer, Radiance, Avalon, SGLang and vLLM use local checkouts. Python builds also need a local wheelhouse. Replacing a draft requires confirmation. Review the generated plan, then start it separately.
 - **Multi-node tuning:** the Mia DeepSeek V4.1 Flash 1214 v1.5.1 template needs an existing two-node TensorFold plan with matching recipe, engine and checkpoint revisions. Open **Launch configuration → Save tuning as a new preset → Bundled recipe** and review changes before applying them to the copy. This sets a 32K window and shared pool, four slots, a 4096-token output limit, turns off vision and session persistence, and clears per-lane limits. Other settings remain editable. Save under a new name. An unmatched deployment remains manageable through the original interface.
@@ -234,13 +234,13 @@ Cards for the same model share one selection. An explicit pick in the current wo
 
 **Auto · Managed.** Preview the plan without loading weights. Start checks resources again. Inspired by Unsloth Studio’s joint context, concurrency and device budgeting, supported backends estimate weight, KV, scratch and draft costs. Unified memory counts only once. Separate machines are not pooled. Cluster planning uses controller-native fitting or verified recipe capacities subject to the weakest rank and existing guards. Estimates are not load tests. If a safe plan cannot be verified, inspect the warning or choose Manual. External services only reconnect; their processes and hardware settings remain under server control.
 
-Multi-node presets belong to one deployment. Launching rechecks the recipe, process ownership and each rank's command. Stop the deployment manually first if its controller requires that. LocalInfer caps each generation independently of the prompt budget when the preset defines an output limit. To allow four streams to share a 2M pool with at most 128K output each, leave per-lane context limits empty. Requests made directly to the upstream engine bypass this LocalInfer policy.
+Multi-node presets belong to one deployment. Launching rechecks the recipe, process ownership and each rank's command. Stop the deployment manually first if its controller requires that. A preset’s output limit caps each generation, not the prompt length. For dynamic sharing, leave per-lane context limits empty rather than setting them to the output limit. Requests made directly to the upstream engine bypass this LocalInfer policy.
 
 Qwen4 SC117 offers BF16 and Q8_0 Engram tables for GGUF and built-in BF16, Q8_0, and IQ4_NL table configurations for Basalt. Select an Engram table after choosing the model, or enter the absolute path to a compatible local GGUF table. Basalt creates a separate cached model package the first time it uses an external table.
 
 The management view on model and runtime cards lists paths, sizes, and which files can be removed. Review files and their associated configurations before removing them. If deleting the main weights or a required shard, you can archive or permanently delete the affected configurations. The model library supports removing archived configuration records individually or in bulk. A Basalt cache built for an external table appears on its model card. Managed runtime packages carry a local registration marker. If you remove one, its runtime registration shows it as unavailable.
 
-- **Ninfer** supports `.ninfer` files, KVMem/ActKV, speculative decoding, and the local GB10 port. It manages dense and MoE runtimes separately.
+- **Ninfer** supports `.ninfer` files, KVMem/ActKV, speculative decoding, and compatible GB10 ports. It manages dense and MoE runtimes separately.
 - **llama.cpp** supports GGUF and shards, MTP/DFlash/N-gram, custom runtimes, and RPC workers. Managed RPC accepts a device ID reported by the installed worker.
 - **Avalon** uses the official dedicated llama.cpp fork server and a separate runtime. LocalInfer checks model and hardware compatibility independently.
 - **Radiance** uses StillDeadcode's official project and its plugin directory. Its documented paths cover AMD HIP and listed CPU configurations. Native NVIDIA GB10 support requires separate verification.
@@ -331,9 +331,9 @@ If you already have official llama.cpp archives, choose the local archive option
 
 ## Official source builds
 
-Six source backends accept a local checkout or an official source archive with a pinned commit and expected SHA-256 digest. Check hardware, tools, dependencies, and resources, then review the plan and start the build. You can view logs and cancel the build. Register successful build output as a runtime separately.
+All seven build templates accept a local checkout. Where supported, you can also use an official source archive with a pinned commit and SHA-256 digest. Check hardware, tools, dependencies, and resources, then review the plan and start the build. You can view logs and cancel the build. Register successful build output as a runtime separately.
 
-Builds use isolated output directories or private Python environments, bounded concurrency, and offline dependencies. Existing runtime installations remain available. Ninfer upstream, community forks, and the local GB10 port have different CUDA and architecture requirements. Build plans read the options from the selected source. File transfers follow the server's network policy. The UI shows the IPv6 rules for large files and any authorized exceptions for small files.
+Builds use isolated output directories or private Python environments, bounded concurrency, and offline dependencies. Existing runtime installations remain available. Ninfer upstream, community forks, and GB10 ports have different CUDA and architecture requirements. Build plans read the options from the selected source. File transfers follow the server's network policy. The UI shows the IPv6 rules for large files and any authorized exceptions for small files.
 
 If engine installation or build task history is corrupt, LocalInfer backs up the original, logs the backup path, and starts with an empty history. It queues new tasks after saving them. If saving a submission fails, fix the storage issue and retry while the plan is still valid. If it cannot save progress during a task, the panel reports failure. Canceling a task still stops its process. LocalInfer requires a saved completion record before registering the runtime.
 

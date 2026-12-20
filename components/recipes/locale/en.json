@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "LocalInfer · Recipes and market",
-    "description": "Find recipes by weight, preview and confirm new instances. Import offline or sync manually. Includes build templates, Mia tuning and a read-only lookup and sanitized export tool. No AI required. Disabling leaves deployments intact."
+    "description": "Match recipes to weights in the model library. Preview and confirm new instances. Import offline or sync manually. Templates prefill build and tuning drafts. Includes read-only lookup and sanitized export. No AI required. Disabling leaves deployments intact."
   }
 }

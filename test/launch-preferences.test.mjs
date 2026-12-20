@@ -10,8 +10,8 @@ import { NinferManager } from '../lib/manager.js'
 
 const auto = { mode: 'auto' }, manual = { mode: 'manual' }
 const preset = ({ name, updatedAt }) => ({ mode: 'preset', name, updatedAt })
-const first = preset({ name: '低延迟', updatedAt: '2026-01-01T00:00:00.000Z' })
-const pair = preset({ name: '四路 · 2M/128K', updatedAt: '2026-01-02T00:00:00.000Z' })
+const first = preset({ name: '示例甲', updatedAt: '2026-01-01T00:00:00.000Z' })
+const pair = preset({ name: '示例乙 · A/B', updatedAt: '2026-01-02T00:00:00.000Z' })
 const secret = 'credential-not-for-the-card'
 
 function fixture(t) {
@@ -229,7 +229,7 @@ test('invalid inputs, foreign presets, unknown and mismatched models cannot crea
   const invalidFields = [
     { action: 'launch' }, { action: 'clear-default' }, { scope: 'node' }, { revision: 1 },
     { id: '../alpha' }, { restart: true }, { script: secret }, { choice: null }, { choice: { mode: 'launch' } },
-    { choice: { ...manual, patch: {} } }, { choice: { ...first, updatedAt: 'bad' } }, { choice: { ...first, name: ' 低延迟' } },
+    { choice: { ...manual, patch: {} } }, { choice: { ...first, updatedAt: 'bad' } }, { choice: { ...first, name: ` ${first.name}` } },
     { choice: { ...first, name: 'Bearer ' + secret } }, { choice: { ...first, args: [] } },
   ]
   for (const input of [null, [], {}, ...invalidFields.map(patch => ({ ...body, ...patch }))]) {

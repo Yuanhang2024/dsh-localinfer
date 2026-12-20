@@ -111,11 +111,11 @@ test('runtime bootstrap keeps legacy IDs and records unverified GGML accelerator
   const root = temporary(t), path = join(root, 'llama-server'), rpc = join(root, 'rpc-server')
   writeFileSync(path, '#!/bin/sh\nif [ "$1" = --version ]; then echo "llama.cpp GGML_METAL=ON GGML_CUDA=OFF"; else echo "llama.cpp --model --port --host --n-gpu-layers --ctx-size --jinja"; fi\n', { mode: 0o755 })
   writeFileSync(join(root, 'libggml-hip.so'), '')
-  const store = { value: { settings: { llamaEnginePath: path, rpcEnginePath: rpc }, runtimes: [{ id: 'spark-rpc-llamacpp', path: rpc }] }, update(fn) { fn(this.value) } }
+  const store = { value: { settings: { llamaEnginePath: path, rpcEnginePath: rpc }, runtimes: [{ id: 'legacy-rpc-fixture', path: rpc }] }, update(fn) { fn(this.value) } }
   const registry = new RuntimeManager({ store })
   const first = await registry.bootstrap()
   assert.deepEqual(first.imported.map(row => row.id), ['default-llamacpp'])
-  assert.equal(first.skipped[0].id, 'spark-rpc-llamacpp')
+  assert.equal(first.skipped[0].id, 'legacy-rpc-fixture')
   const caps = registry.get('default-llamacpp').capabilities
   assert.deepEqual(caps.acceleratorEvidence, { metal: 'cli', rocm: 'library' })
   assert.equal(caps.cuda, false)

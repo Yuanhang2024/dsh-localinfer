@@ -14,8 +14,8 @@ function fixture(t, { linked = true } = {}) {
   mkdirSync(state, { recursive: true })
   writeFileSync(weight, 'keep')
   const id = 'managed-pair', nodeId = 'deployment-' + id, served = 'Actual-Model-ID'
-  const url = 'http://127.0.0.1:18346', secret = 'fixture-secret-never-return'
-  const row = { id, name: 'Two machines', repo: 'fixture/paired', revision: 'r1', port: 18346, engine: 'TensorFold',
+  const url = 'http://127.0.0.1:49001', secret = 'fixture-secret-never-return'
+  const row = { id, name: 'Two machines', repo: 'fixture/paired', revision: 'r1', port: 49001, engine: 'TensorFold',
     modelCapabilities: {}, lifecycleBackend: 'external-endpoint', launchRecipe: { kind: 'mia-tensorfold-tp2' },
     remoteModelId: served, endpoint: url, downloadRoot: root, files: [{ path: 'weights.gguf', size: 4 }] }
   const plan = { version: 1, models: [row] }, save = () => writeFileSync(source, JSON.stringify(plan))

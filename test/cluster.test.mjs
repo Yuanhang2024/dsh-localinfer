@@ -58,26 +58,26 @@ test('URL validation normalizes /v1 once and rejects unsafe addresses and arbitr
 test('registry retains keys on masked edit, redacts status, protects local and prevents dangling placement', () => {
   const state = store(), cluster = new ClusterManager({ store: state })
   assert.equal(cluster.list()[0].id, 'local')
-  cluster.upsert({ id: 'spark-b', name: '第二台 Spark', baseURL: 'http://[::1]:8000/v1', apiKey: 'super-secret' })
-  cluster.upsert({ id: 'spark-b', name: 'Spark B', apiKey: '********' })
-  assert.equal(state.value.nodes.find(node => node.id === 'spark-b').apiKey, 'super-secret')
+  cluster.upsert({ id: 'demo-peer-b', name: '示例节点', baseURL: 'http://[::1]:8000/v1', apiKey: 'super-secret' })
+  cluster.upsert({ id: 'demo-peer-b', name: 'Demo peer', apiKey: '********' })
+  assert.equal(state.value.nodes.find(node => node.id === 'demo-peer-b').apiKey, 'super-secret')
   assert.equal(cluster.list()[1].hasApiKey, true)
   assert.ok(!JSON.stringify(cluster.list()).includes('super-secret'))
   assert.ok(!Object.hasOwn(cluster.list()[1], 'apiKey'))
-  cluster.upsert({ id: 'spark-b', apiKey: '' })
+  cluster.upsert({ id: 'demo-peer-b', apiKey: '' })
   assert.equal(state.value.nodes[1].apiKey, 'super-secret')
-  cluster.upsert({ id: 'spark-b', apiKey: null })
+  cluster.upsert({ id: 'demo-peer-b', apiKey: null })
   assert.equal(state.value.nodes[1].apiKey, '')
   assert.throws(() => cluster.upsert({ id: 'local', kind: 'endpoint', baseURL: 'http://[::1]' }))
   assert.throws(() => cluster.remove('local'))
   assert.throws(() => cluster.upsert({ id: 'bad', baseURL: 'http://[::1]', hardwareURL: 'https://other.test/hardware' }), /同源/)
-  state.value.models.push({ id: 'model-a', nodeId: 'spark-b' })
-  assert.throws(() => cluster.remove('spark-b'), /先移动/)
-  state.value.models = [{ id: 'rpc-plan', nodeId: 'local', rpcNodeIds: ['spark-b'] }]
-  assert.throws(() => cluster.remove('spark-b'), error => error.code === 'NODE_IN_USE' && /RPC/.test(error.message))
-  assert.ok(cluster.list().some(node => node.id === 'spark-b'))
+  state.value.models.push({ id: 'model-a', nodeId: 'demo-peer-b' })
+  assert.throws(() => cluster.remove('demo-peer-b'), /先移动/)
+  state.value.models = [{ id: 'rpc-plan', nodeId: 'local', rpcNodeIds: ['demo-peer-b'] }]
+  assert.throws(() => cluster.remove('demo-peer-b'), error => error.code === 'NODE_IN_USE' && /RPC/.test(error.message))
+  assert.ok(cluster.list().some(node => node.id === 'demo-peer-b'))
   state.value.models = []
-  assert.equal(cluster.remove('spark-b').ok, true)
+  assert.equal(cluster.remove('demo-peer-b').ok, true)
   assert.equal(cluster.list().length, 1)
 })
 
@@ -169,29 +169,29 @@ test('real IPv6 endpoint discovery, unified hardware and inference route use the
       let body = ''; for await (const chunk of request) body += chunk
       const payload = JSON.parse(body)
       assert.equal(payload.model, 'remote/model-v2')
-      return json(response, { id: 'actual-remote-response', choices: [{ message: { content: 'served by Spark B' } }] })
+      return json(response, { id: 'actual-remote-response', choices: [{ message: { content: 'served by Demo peer' } }] })
     }
     json(response, { error: 'unexpected path' }, 404)
   })
   const cluster = new ClusterManager({ store: store() })
-  cluster.upsert({ id: 'spark-b', baseURL: root + '/proxy/v1/', apiKey: 'node-secret', hardwareURL: root + '/proxy/hardware' })
-  const discovered = await cluster.discover('spark-b')
+  cluster.upsert({ id: 'demo-peer-b', baseURL: root + '/proxy/v1/', apiKey: 'node-secret', hardwareURL: root + '/proxy/hardware' })
+  const discovered = await cluster.discover('demo-peer-b')
   assert.equal(discovered.models.length, 1)
   assert.deepEqual(discovered.models[0], { id: 'remote/model-v2', name: 'Remote Qwen', contextWindow: 65536, inputModalities: ['text', 'image'], reasoning: true })
   assert.equal(discovered.node.health.status, 'healthy')
   assert.equal(discovered.node.hardware.memoryKind, 'unified')
   assert.equal(discovered.node.hardware.gpus[0].sharesSystemMemory, true)
   assert.ok(!JSON.stringify(discovered).includes('must-not-escape'))
-  const route = cluster.routeFor({ id: 'local-alias', nodeId: 'spark-b', remoteModelId: 'remote/model-v2', engineType: 'llamacpp' })
+  const route = cluster.routeFor({ id: 'local-alias', nodeId: 'demo-peer-b', remoteModelId: 'remote/model-v2', engineType: 'llamacpp' })
   assert.equal(route.baseURL, root + '/proxy')
   assert.equal(route.remoteModelId, 'remote/model-v2')
-  assert.deepEqual(route.metadata, { nodeId: 'spark-b', nodeName: 'spark-b', kind: 'endpoint', engineType: 'llamacpp', remoteModelId: 'remote/model-v2', mode: 'remote-endpoint', ninferCrossHost: false })
+  assert.deepEqual(route.metadata, { nodeId: 'demo-peer-b', nodeName: 'demo-peer-b', kind: 'endpoint', engineType: 'llamacpp', remoteModelId: 'remote/model-v2', mode: 'remote-endpoint', ninferCrossHost: false })
   const response = await fetch(route.urlFor('/v1/chat/completions'), { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + route.apiKey }, body: JSON.stringify({ model: route.remoteModelId, messages: [{ role: 'user', content: 'hello' }] }) })
-  assert.equal((await response.json()).choices[0].message.content, 'served by Spark B')
+  assert.equal((await response.json()).choices[0].message.content, 'served by Demo peer')
   assert.equal(requests.filter(item => item.path === '/proxy/v1/models').length, 1)
-  assert.equal((await cluster.start({ id: 'local-alias', nodeId: 'spark-b', remoteModelId: 'remote/model-v2' })).status, 'connected')
-  assert.equal((await cluster.stop({ id: 'local-alias', nodeId: 'spark-b' })).status, 'external')
-  await assert.rejects(cluster.start({ id: 'not-listed', nodeId: 'spark-b' }), /没有公开/)
+  assert.equal((await cluster.start({ id: 'local-alias', nodeId: 'demo-peer-b', remoteModelId: 'remote/model-v2' })).status, 'connected')
+  assert.equal((await cluster.stop({ id: 'local-alias', nodeId: 'demo-peer-b' })).status, 'external')
+  await assert.rejects(cluster.start({ id: 'not-listed', nodeId: 'demo-peer-b' }), /没有公开/)
 })
 
 test('real DSH gateway proxies IPv6 streaming to the selected node with its upstream model ID and key', async t => {
@@ -200,12 +200,12 @@ test('real DSH gateway proxies IPv6 streaming to the selected node with its upst
     let body = ''; for await (const chunk of request) body += chunk
     seen = { path: request.url, body: JSON.parse(body), auth: request.headers.authorization, session: request.headers['x-ninfer-draft-session'] }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    response.write('data: {"id":"remote","choices":[{"delta":{"content":"Spark B"}}]}\n\n')
+    response.write('data: {"id":"remote","choices":[{"delta":{"content":"Demo peer"}}]}\n\n')
     queueMicrotask(() => response.end('data: [DONE]\n\n'))
   })
   const cluster = new ClusterManager({ store: store() })
-  cluster.upsert({ id: 'spark-b', baseURL: endpoint + '/bridge/v1', apiKey: 'upstream-only' })
-  const model = { id: 'dsh-alias', nodeId: 'spark-b', remoteModelId: 'upstream/qwen', engineType: 'llamacpp', options: {} }
+  cluster.upsert({ id: 'demo-peer-b', baseURL: endpoint + '/bridge/v1', apiKey: 'upstream-only' })
+  const model = { id: 'dsh-alias', nodeId: 'demo-peer-b', remoteModelId: 'upstream/qwen', engineType: 'llamacpp', options: {} }
   const route = cluster.routeFor(model)
   const manager = { config: { settings: { routerPort: 0 } }, store: { token: 'gateway-only' }, fetch, log() {}, catalog: () => [model],
     lease: async id => { assert.equal(id, model.id); return { ...route, model, release() { released++ } } } }
@@ -215,7 +215,7 @@ test('real DSH gateway proxies IPv6 streaming to the selected node with its upst
   const response = await fetch(`http://[::1]:${gateway.server.address().port}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer gateway-only', 'x-ninfer-draft-session': 'session-123' }, body: JSON.stringify({ model: model.id, messages: [{ role: 'user', content: 'hello' }], stream: true }) })
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-type'), /text\/event-stream/)
-  assert.match(await response.text(), /Spark B[\s\S]*\[DONE\]/)
+  assert.match(await response.text(), /Demo peer[\s\S]*\[DONE\]/)
   await new Promise(done => setImmediate(done))
   assert.equal(seen.path, '/bridge/v1/chat/completions')
   assert.equal(seen.body.model, 'upstream/qwen')
@@ -279,7 +279,7 @@ test('resource identities deduplicate aliases without adding unified GPU memory 
 
 test('SSH command uses IPv6, fixed policy, safe argv and shell quoting while credentials stay on stdin', async () => {
   const suspiciousPath = "/tmp/agent's $(printf injected);.mjs"
-  const node = validateNode({ id: 'ssh', kind: 'ssh', host: '2001:db8::10', user: 'yuanhang', port: 2222, agentPath: suspiciousPath, remoteRoot: '/srv/models', enginePath: '/srv/llama-server', identityFile: '/tmp/id with spaces', apiKey: 'secret' })
+  const node = validateNode({ id: 'ssh', kind: 'ssh', host: '2001:db8::10', user: 'operator', port: 2222, agentPath: suspiciousPath, remoteRoot: '/srv/models', enginePath: '/srv/llama-server', identityFile: '/tmp/id with spaces', apiKey: 'secret' })
   const invocation = sshInvocation(node, { action: 'start', apiKey: 'secret', model: { id: 'x' } })
   assert.equal(invocation.file, 'ssh')
   for (const argument of ['-6', 'BatchMode=yes', 'StrictHostKeyChecking=yes', '2001:db8::10', '/tmp/id with spaces']) assert.ok(invocation.args.includes(argument))
@@ -1001,11 +1001,11 @@ test('a late hardware probe cannot replace a newer RPC lifecycle result', async 
 
 test('RPC metadata remains gated until the actual runtime capability is verified', () => {
   const cluster = new ClusterManager({ store: store() })
-  cluster.upsert({ id: 'spark-b', baseURL: 'http://[::1]:8000', rpcEndpoint: '[::1]:50052' })
-  assert.throws(() => cluster.rpcArguments(['spark-b']), /尚未验证/)
+  cluster.upsert({ id: 'demo-peer-b', baseURL: 'http://[::1]:8000', rpcEndpoint: '[::1]:50052' })
+  assert.throws(() => cluster.rpcArguments(['demo-peer-b']), /尚未验证/)
   cluster.rpc.clientSupported = true
-  assert.deepEqual(cluster.rpcArguments(['spark-b']), ['--rpc', '[::1]:50052'])
-  assert.throws(() => cluster.rpcArguments(['spark-b', 'spark-b']), /不重复/)
+  assert.deepEqual(cluster.rpcArguments(['demo-peer-b']), ['--rpc', '[::1]:50052'])
+  assert.throws(() => cluster.rpcArguments(['demo-peer-b', 'demo-peer-b']), /不重复/)
   assert.equal(cluster.list()[1].capabilities.rpcConfigured, true)
   assert.equal(cluster.summary().ninferCrossHost, false)
 })

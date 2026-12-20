@@ -14,7 +14,7 @@ test('a named deployment caps each reply without dividing a shared 2M KV pool or
   const pool = new ContextLaneReservations()
   const fetch = () => assert.fail('dynamic sharing must not reserve artificial 128K context lanes')
   const big = { ...model, deploymentId:'lanes', presetMaxOutputTokens:131072, contextWindow:1048576,
-    options:{parallel:4,'pool-tokens':2097152,context:1048576,'default-max-tokens':131072}, laneContexts:[] }
+    options:{parallel:3,'pool-tokens':2097152,context:1048576,'default-max-tokens':131072}, laneContexts:[] }
   const lease={...target,model:big}
   for (const [path, input, expected] of [
     [chatPath, {}, {max_tokens:131072}],

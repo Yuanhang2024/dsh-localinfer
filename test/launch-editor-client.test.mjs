@@ -146,7 +146,7 @@ function launchFixture(t, row = {}, catalog) {
 }
 
 test('multi-rank auto mode previews only when requested and sends no model settings on explicit launch',async t=>{
-  const id='managed',name='2M shared',updatedAt='2026-12-18T06:17:19.000Z';
+  const id='managed',name='Sample pool',updatedAt='2026-01-01T00:00:00.000Z';
   const f=launchFixture(t,{status:'stopped',launchPresets:[{name,updatedAt}],launchAuto:true,pair:{status:'stopped',ranks:[]},actions:['start'],actionBlockers:[],
     launchPreference:{revision:'v1',identity:'prod',default:null,last:null}});
   await f.controller.refreshDeployments();
@@ -266,7 +266,7 @@ test('manual byte estimates are never labeled as automatic or named preset budge
 });
 
 test('cluster selection is inert; only explicit card Start submits a preset and protects an unsaved draft', async t => {
-  const id = 'managed', name = '四路并发', updatedAt = '2026-12-18T06:07:08.000Z';
+  const id = 'managed', name = '测试方案 A', updatedAt = '2026-01-01T00:00:00.000Z';
   const launchPresets = [];
   const f = launchFixture(t, { launchPresets, status: 'stopped', pinned: true, pair: {status:'stopped',ranks:[]},actions:['start'], actionBlockers:[] });
   let saved;
@@ -343,7 +343,7 @@ test('running deployments require deliberate version-bound restart and honor sto
 });
 
 test('clearing a cluster selection returns Start to the normal deployment action without posting a preset', async t => {
-  const presets=['low latency','shared'].map(name=>({name,updatedAt:'2026-12-18T05:32:11.627Z'}));
+  const presets=['low latency','shared'].map(name=>({name,updatedAt:'2026-01-01T00:00:00.002Z'}));
   const f=launchFixture(t,{launchPresets:presets,status:'stopped',pair:{status:'stopped',ranks:[]},actions:['start'],actionBlockers:[]});
   await f.controller.refreshDeployments();
   for(const value of ['low latency','shared','']) f.change(f.byProp('data-preset-switch','managed'),value);
@@ -944,8 +944,8 @@ test('model detail offers explicit activation for local files only and does not 
 
 
 test('multi-node detail binds a read-only preflight and structured rank budgets to the exact preset version', async t => {
-  const id = 'managed', updatedAt = '2026-12-18T01:23:45.678Z';
-  const preset = { name: 'C1', updatedAt, contextWindow: 1048576, poolTokens: 1572864, parallel: 2, defaultMaxTokens: 131072 };
+  const id = 'managed', updatedAt = '2026-01-01T01:23:45.678Z';
+  const preset = { name: 'Sample A', updatedAt, contextWindow: 1048576, poolTokens: 2621440, parallel: 2, defaultMaxTokens: 65536 };
   const f = launchFixture(t, { status: 'stopped', pair: { status: 'stopped', ranks: [] }, actions: ['start'], actionBlockers: [],
     launchPresets: [preset], launchNamedPreview: true, recipeDefaults: { contextWindow: 8192, parallel: 4, inputModalities: ['image'] } });
   let blocked = true;
@@ -953,13 +953,13 @@ test('multi-node detail binds a read-only preflight and structured rank budgets 
   const memory = { source: 'mia', kind: 'unified', ranks: [0, 1].map(rank => ({ rank, observedAt, weightsGiB: 99.5,
     availableGiB: rank ? 120 : 111, requiredGiB: 113, shortfallGiB: rank ? 0 : 2, visionGiB: 0, ignored: 'never-render-fixture' })) };
   f.intercept(body => body.action === 'preview-preset' && response({ id, mode: 'preset',
-    values: { CONTEXT: 1048576, POOL_TOKENS: 1572864, PARALLEL: 2, MAX_TOKENS: 131072, VISION: false },
+    values: { CONTEXT: 1048576, POOL_TOKENS: 2621440, PARALLEL: 2, MAX_TOKENS: 65536, VISION: false },
     ...(blocked ? { blocked: 'Fixture guard: no numbers in diagnostic', memory } : {}), warnings: [], reasons: [] }));
   await f.controller.refreshDeployments();
   await f.change(f.byProp('data-preset-switch', id), preset.name);
   f.byProp('data-open-deployment', id).props.onClick();
   const budget = () => f.byProp('data-rank-budget', id);
-  assert.match(contents(budget()), /C1.*2026-12-18T01:23:45.678Z.*1M.*1\.5M.*并发请求2.*128K.*视觉未报告/);
+  assert.match(contents(budget()), /Sample A.*2026-01-01T01:23:45\.678Z.*1M.*2\.5M.*并发请求2.*64K.*视觉未报告/);
   assert.doesNotMatch(contents(budget()), /上下文窗口8K|并发请求4/);
   assert.equal(f.posts('preview-preset').length, 0);
   await f.byProp('data-named-preview', id).props.onClick();
@@ -994,7 +994,7 @@ test('multi-node navigation and task evidence do not confuse profile ids, curren
   const jobs = ['current', 'wrong', 'foreign', 'old'].map(jobId => ({ jobId, scope: jobId === 'foreign' ? 'model' : 'deployment',
     id: model.id, operation: 'start-preset', status: jobId === 'current' ? 'running' : 'failed', label: 'fixture stage' }));
   const choice = { id: model.id, scope: 'deployment', mode: 'preset', name: '4-lane', updatedAt: '2026-12-18T16:01:02.777Z' };
-  const state = { ...controller.getSnapshot(), jobs, jobLaunchChoices: { current: choice, old: { ...choice, name: 'C1', updatedAt: 'old-version' },
+  const state = { ...controller.getSnapshot(), jobs, jobLaunchChoices: { current: choice, old: { ...choice, name: 'Sample A', updatedAt: 'old-version' },
     wrong: { ...choice, id: 'different', name: 'not-this-request' }, foreign: { ...choice, scope: 'model', name: 'other-scope' } } };
   const view = focusId => render(h(exports.DeploymentsView, { controller, state, section: 'plans', focusId, openSection }));
   exactlyOne(view(), n => n.props['data-open-deployment'] === model.id).props.onClick();
@@ -1003,7 +1003,7 @@ test('multi-node navigation and task evidence do not confuse profile ids, curren
   assert.match(contents(exactlyOne(detail(), n => n.props['data-deployment-job'] === 'current')), /4-lane.*current.*16:01:02.777Z/);
   assert.match(contents(exactlyOne(detail(), n => n.props['data-multi-capacity'] === 'submitted')), /32K.*并发请求4/);
   exactlyOne(detail(), n => n.props['data-multi-detail'] === 'records').props.onClick();
-  assert.match(contents(exactlyOne(detail(), n => n.props['data-deployment-job'] === 'old')), /C1.*old-version/);
+  assert.match(contents(exactlyOne(detail(), n => n.props['data-deployment-job'] === 'old')), /Sample A.*old-version/);
   assert.doesNotMatch(contents(detail()), /not-this-request|other-scope/);
   exactlyOne(detail(), n => n.props['data-deployment-back']).props.onClick();
   assert.deepEqual(calls.at(-1), ['plans']);

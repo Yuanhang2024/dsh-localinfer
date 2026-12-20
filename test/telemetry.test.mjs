@@ -11,7 +11,7 @@ import { sampleCpu } from '../lib/telemetry-samples.js'
 const MiB = 1024 ** 2
 const machine = { architecture:'arm64', memoryKind:'unified', memoryTotalBytes:100,
   memoryAvailableBytes:75, systemUsedBytes:25, gpus:[{name:'NVIDIA GB10',vendor:'nvidia'}] }
-const peer = { id:'spark-b',kind:'ssh',host:'peer.test',agentPath:'/fixture/agent.mjs',
+const peer = { id:'demo-peer-b',kind:'ssh',host:'peer.test',agentPath:'/fixture/agent.mjs',
   baseURL:'https://peer.test/v1',hardwareURL:'https://peer.test/info',apiKey:'never-transmit' }
 const remoteReading = () => ({stdout:JSON.stringify({ok:true,hardware:{...machine,physicalNodeId:'machine-b',
   cpuUtilization:0,gpus:[{name:'NVIDIA GB10',vendor:'nvidia',temperature:48,utilization:89,memoryTotalBytes:100}],
@@ -96,7 +96,7 @@ test('first read is synchronous, fresh hardware is coalesced and unified memory 
 })
 
 test('catalog and live strip share driver queries, PID attribution excludes external and remote PIDs',async t => {
-  const models = [{id:'a',status:'running',pid:10},{id:'b',status:'running',pid:11,nodeId:'spark-b'},
+  const models = [{id:'a',status:'running',pid:10},{id:'b',status:'running',pid:11,nodeId:'demo-peer-b'},
     {id:'c',status:'running',connectMode:'endpoint',pid:12}]
   const {calls,telemetry,occupancy} = fixture(t,{models,
     system:async () => ({memoryTotalBytes:100,memoryAvailableBytes:10,processes:new Map([[10,{pids:[10,20],rssBytes:13}]])}),
@@ -144,14 +144,14 @@ test('SSH requires an exact enabled target opt-in, never calls agent or endpoint
     {id:'url-only',kind:'endpoint',baseURL:'https://other.test',hardwareURL:'https://other.test/mem'}]
   const {calls,telemetry,cluster,advance} = fixture(t,{nodes})
   const pair = selection(cluster), alias = selection(cluster,'alias')
-  assert.match(pair,/^spark-b:[0-9a-f]{24}$/)
+  assert.match(pair,/^demo-peer-b:[0-9a-f]{24}$/)
   for(const id of ['local','url-only','disabled']) assert.equal(cluster.list().find(n => n.id===id).resource.telemetryId,undefined)
-  for(const input of [undefined,params('spark-b'),params('https://other.test'),params('spark-b:'+'0'.repeat(24)),
-    params(pair,pair,pair,pair,pair),params(pair.replace('spark-b','disabled')),params(pair.replace('spark-b','url-only'))]) {
+  for(const input of [undefined,params('demo-peer-b'),params('https://other.test'),params('demo-peer-b:'+'0'.repeat(24)),
+    params(pair,pair,pair,pair,pair),params(pair.replace('demo-peer-b','disabled')),params(pair.replace('demo-peer-b','url-only'))]) {
     assert.deepEqual(telemetry.read(input).peers,[])
   }
   await next(); assert.equal(calls.ssh.length,0)
-  for(const id of ['spark-b','alias'])cluster.cache.set(id,{hardware:{physicalNodeId:'machine-b'}})
+  for(const id of ['demo-peer-b','alias'])cluster.cache.set(id,{hardware:{physicalNodeId:'machine-b'}})
   const before = structuredClone(cluster.cache)
   const selected = params(pair,pair,alias)
   for(let i=0;i<10;i++) assert.equal(telemetry.read(selected).peers[0].sampling,true)
@@ -193,7 +193,7 @@ test('unprobed opt-in shows a fresh machine ID; failure keeps an explicitly stal
   assert.equal(row.hardware.sampledAt,prior.hardware.sampledAt)
   assert.notEqual(row.checkedAt,prior.checkedAt); assert.doesNotMatch(JSON.stringify(row),/sensitive/)
   assert.equal(calls.ssh.length,2)
-  assert.equal(cluster.cache.has('spark-b'),false)
+  assert.equal(cluster.cache.has('demo-peer-b'),false)
 })
 
 test('unknown SSH alias of this host is observed only once, never repeatedly rediscovered',async t => {
@@ -205,7 +205,7 @@ test('unknown SSH alias of this host is observed only once, never repeatedly red
     advance(15000)
     const observation = telemetry.read(selected)
     assert.deepEqual(observation.peers,[])
-    assert.deepEqual(observation.aliases,[{nodeId:'spark-b',telemetryId:cluster.telemetryId(cluster.node('spark-b')),aliasOf:'local'}])
+    assert.deepEqual(observation.aliases,[{nodeId:'demo-peer-b',telemetryId:cluster.telemetryId(cluster.node('demo-peer-b')),aliasOf:'local'}])
     await next()
   }
   assert.equal(calls.ssh.length,1)

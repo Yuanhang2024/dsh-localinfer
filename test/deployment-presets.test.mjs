@@ -10,8 +10,8 @@ import { MAX_PRESETS } from '../lib/launch-script.js'
 import { NinferManager } from '../lib/manager.js'
 import { loadMiaRecipe } from '../lib/mia-deployment-recipe.js'
 
-const id = 'pair-a', name = '四路 · 2M KV + 128K', secret = 'private-credential-never-echo'
-const capacity = { CONTEXT: 1048576, PARALLEL: 4, POOL_TOKENS: 2097152, MAX_TOKENS: 131072 }
+const id = 'pair-a', name = '测试 · KV + 输出', secret = 'private-credential-never-echo'
+const capacity = { CONTEXT: 1048576, PARALLEL: 4, POOL_TOKENS: 2097152, MAX_TOKENS: 65536 }
 const limits = [1048576, 524288, 262144, 262144]
 const extras = ['--temperature', '0.25', '--clamp-max-tokens']
 const write = (path, value) => writeFileSync(path, JSON.stringify(value))
@@ -128,7 +128,7 @@ test('preset CRUD is revisioned, private, isolated per deployment and independen
   const f = fixture(t), options = await f.call('options')
   assert.deepEqual(options.presets, [])
   const saved = await f.save({ name: `  ${name} ` }), selected = reference(saved.presets[0])
-  assert.deepEqual(saved, { id, ok: true, presets: [{ ...selected, contextWindow: 1048576, parallel: 4, poolTokens: 2097152, defaultMaxTokens: 131072 }] })
+  assert.deepEqual(saved, { id, ok: true, presets: [{ ...selected, contextWindow: 1048576, parallel: 4, poolTokens: 2097152, defaultMaxTokens: 65536 }] })
   assert.equal(selected.name, name)
   assert.deepEqual((await f.card()).launchPresets, saved.presets)
   assert.equal((await f.card()).activeLaunchPreset, null)
@@ -178,7 +178,7 @@ test('only validated literal settings and exact selections are accepted; enforce
   assert.deepEqual(f.launches, [])
 })
 
-test('Mia launches the exact dry-run argv and serves a transient 2M shared pool, four lanes and 128K cap', async t => {
+test('Mia launches the exact dry-run argv with independent shared pool, lane and output limits', async t => {
   const f = fixture(t), selected = reference((await f.save()).presets[0])
   const defaults = structuredClone(f.store.value), options = await f.call('options')
   assert.deepEqual(await f.call('start-preset', selected), { id, ok: true, status: 'starting' })
@@ -198,7 +198,7 @@ test('Mia launches the exact dry-run argv and serves a transient 2M shared pool,
   assert.ok(!JSON.stringify(card).includes(secret))
   assert.ok(!JSON.stringify(card).includes('--temperature'))
   const lease = await f.manager.lease('model-0')
-  assert.equal(lease.model.presetMaxOutputTokens, 131072)
+  assert.equal(lease.model.presetMaxOutputTokens, 65536)
   assert.equal(lease.model.options['pool-tokens'], 2097152)
   assert.equal(lease.model.options.parallel, 4)
   assert.deepEqual(lease.model.laneContexts, limits)
@@ -206,7 +206,7 @@ test('Mia launches the exact dry-run argv and serves a transient 2M shared pool,
   lease.release()
   await f.manager.stop('model-0')
   await f.manager.start('model-0')
-  assert.equal(f.manager.entry('model-0').loadedModel.presetMaxOutputTokens, 131072)
+  assert.equal(f.manager.entry('model-0').loadedModel.presetMaxOutputTokens, 65536)
   assert.deepEqual(f.store.value, defaults)
   assert.deepEqual((await f.call('options')).values, options.values)
   await f.deployments.action({ id, action: 'stop' })
@@ -248,7 +248,7 @@ test('the installed Mia compiler renders the selected settings from a pinned fix
     assert.deepEqual(f.launches[0].slice(1), [f.helper, '--start', ...args])
     await f.finish()
     assert.equal(f.editor.status(id).status, 'running')
-    assert.equal(f.manager.entry('model-0').loadedModel.presetMaxOutputTokens, 131072)
+    assert.equal(f.manager.entry('model-0').loadedModel.presetMaxOutputTokens, 65536)
   })
 
 test('only an explicit clean Mia restart is allowed; failed admission never disconnects the existing service', async t => {
@@ -303,7 +303,7 @@ test('managed-rank controllers use the bound --launch-config verbatim and reject
   assert.deepEqual(JSON.parse(f.launches[0].at(-1)), { values: { ...capacity, THINKING: true }, extraArgs: extras })
   await f.finish()
   assert.equal((await f.card()).activeLaunchPreset, name)
-  assert.equal(f.manager.entry('model-0').loadedModel.presetMaxOutputTokens, 131072)
+  assert.equal(f.manager.entry('model-0').loadedModel.presetMaxOutputTokens, 65536)
   assert.equal(f.manager.model('model-0').contextWindow, 8192)
 })
 

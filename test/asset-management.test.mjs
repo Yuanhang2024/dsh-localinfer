@@ -257,9 +257,9 @@ test('Ninfer v3 directory lists declared shards without deleting arbitrary sibli
   assert.ok(existsSync(main) && !existsSync(part) && existsSync(unused))
 })
 
-test('protects the named HDD model families, protected paths, library aliases and deployment symlink targets', t => {
+test('protects model families, protected paths, library aliases and deployment symlink targets', t => {
   const { assets, file, model, modelRoot, root, manager } = fixture(t)
-  const families = ['GLM-5_3 Flash', 'DeepSeek V4.1 Flash-1017', 'Qwen3.8 Flash Next']
+  const families = ['GLM-5_3 Sample', 'DeepSeek V4.1 Flash-1017', 'Qwen-3_8-Flash-Next']
   for (const [index, name] of families.entries()) {
     const id = 'variant-' + index
     model(id, file(join(modelRoot, `${id}.gguf`)), { name })
@@ -380,7 +380,7 @@ test('valid marked package delete removes only documented package and makes its 
   const { assets, pkg, file, store, logs } = fixture(t)
   const runtime = pkg()
   symlinkSync('lib', join(runtime.path, 'lib64'))
-  file(join(runtime.path, 'docs', 'qwen38-flash-next.md'), 'Runtime documentation')
+  file(join(runtime.path, 'docs', 'sample-model.md'), 'Runtime documentation')
   const other = file(join(dirname(runtime.path), 'another-version', 'keep'))
   const inspected = assets.inspect({ kind: 'runtime', id: runtime.runtime.id })
   assert.deepEqual(inspected.assets.map(({ kind, path, eligible }) => ({ kind, path, eligible })), [{ kind: 'runtime-package', path: runtime.path, eligible: true }])
