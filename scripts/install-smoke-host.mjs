@@ -79,13 +79,14 @@ class CapturedResponse extends EventEmitter {
 }
 
 async function managementRequest(routes, host, method, suffix, body, {
-  cookie, origin = `http://${authority(host, operatorPort)}`, remoteAddress = host, expectedStatus = 200,
+  cookie, origin = `http://${authority(host, operatorPort)}`, remoteAddress = host, expectedStatus = 200, lazy = false,
 }) {
   abort.signal.throwIfAborted()
   const url = management + suffix
   const handler = routes.get(new URL(url, 'http://localhost').pathname)?.handler
   assert.equal(typeof handler, 'function', `LocalInfer did not register ${suffix}.`)
   const headers = { host: authority(host, operatorPort), origin, 'sec-fetch-site': 'same-origin' }
+  if (lazy) Object.assign(headers, {'x-localinfer-view':'compact', 'x-localinfer-lazy':'1'})
   if (cookie !== undefined) headers.cookie = cookie
   if (body !== undefined) headers['content-type'] = 'application/json'
   const request = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), {
@@ -594,6 +595,58 @@ async function smoke() {
     assert.equal(deployment.models.length, 0)
     const initial = await request('GET', '/status')
     assert.deepEqual(initial.handoff, {deploy:true, maintain:true, items:[]})
+    assert.equal(initial.recipes.builds.length, 7)
+    assert.deepEqual(initial.recipes.deployments[0].targets, [])
+    assert.equal(initial.recipeStudio.enabled,true)
+    assert.deepEqual(initial.recipeStudio.sources.map(row=>row.id), ['builtin'])
+    const compactDetail = async expected => {
+      const status = await request('GET','/status',undefined,{lazy:true})
+      assert.equal(status.studioLive.features.recipeChecks,true)
+      assert.deepEqual(status.sharedModelSchemas[status.sharedCatalog.schema],initial.schema)
+      assert.equal(status.schema,undefined)
+      assert.equal(status.recipeStudio.lazy,true)
+      assert.equal(status.recipeStudio.recipes,undefined)
+      assert.equal(status.recipeStudio.counts.recipes,expected.recipes.length)
+      assert.equal(status.recipeStudio.token,expected.token)
+      const detail = {action:'detail',token:expected.token}
+      assert.equal((await request('POST','/recipe-studio',detail,{cookie:undefined,expectedStatus:401})).error.code,'OPERATOR_AUTH')
+      const {studio} = await request('POST','/recipe-studio',detail)
+      assert.deepEqual(studio,{...expected,matchSets:[]})
+      assert.equal(status.library.lazy,true)
+      assert.equal(status.library.entries,undefined)
+      const listing = await request('GET','/library')
+      assert.equal(status.library.token,listing.token)
+      assert.deepEqual(listing.library,initial.library)
+    }
+    await compactDetail(initial.recipeStudio)
+    const recipeTool = ctx.get('tools').get('localinfer_recipes')
+    assert.equal(JSON.parse(await recipeTool.execute({}, {signal:requestSignal()})).total,3)
+    const {key,sourceId,...recipe} = initial.recipeStudio.recipes[0]
+    const subscribe = {action:'import', label:'Smoke', token:initial.recipeStudio.token, catalog:{formatVersion:2,recipes:[recipe]}}
+    assert.equal((await request('POST','/recipe-studio',subscribe,{cookie:undefined,expectedStatus:401})).error.code,'OPERATOR_AUTH')
+    assert.equal((await request('POST','/recipe-studio',subscribe)).ok,true)
+    assert.equal((await request('POST','/recipe-studio',subscribe,{expectedStatus:409})).error.code,'RECIPE_STALE')
+    // A real unload and reload of the packed subpath must not recreate Studio.
+    for (const disabled of [true, false]) {
+      await ctx.loader.update('include:localinfer-recipes', { disabled })
+      await ctx.loader.await()
+      for (const row of ctx.registry.values()) await Promise.all([...row.fibers].map(fiber => fiber.await()))
+      const snapshot = await request('GET', '/status?compact=1')
+      await compactDetail(snapshot.recipeStudio)
+      assert.deepEqual(snapshot.recipes, disabled ? undefined : initial.recipes)
+      assert.equal(snapshot.recipeStudio.enabled,!disabled)
+      assert.equal(snapshot.recipeStudio.recipes.length,disabled ? 0 : 4)
+      assert.equal(Boolean(ctx.get('tools').get('localinfer_recipes')),!disabled)
+      if (disabled) {
+        const body = {...subscribe,token:snapshot.recipeStudio.token}
+        assert.equal((await request('POST','/recipe-studio',body,{expectedStatus:409})).error.code,'RECIPES_UNAVAILABLE')
+        await assert.rejects(recipeTool.execute({}, {signal:requestSignal()}))
+      }
+      assert.equal(snapshot.studioLive.instance, initial.studioLive.instance)
+      assert(snapshot.studioLive.versions.catalog > initial.studioLive.versions.catalog)
+      assert.equal(snapshot.revision, initial.revision)
+      assert.deepEqual(snapshot.handoff, initial.handoff)
+    }
     assert.equal(JSON.parse(await review.execute({}, {signal:requestSignal()})).models.length, 0)
     const proposedPath = join(scratch, 'local-model.gguf')
     const proposal = await handoff.execute({engineType:'llamacpp',modelPath:proposedPath,options:{'ctx-size':8192}}, {signal:requestSignal()})

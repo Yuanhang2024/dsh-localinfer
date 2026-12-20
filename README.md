@@ -4,13 +4,14 @@
 
 LocalInfer is a native DSH plugin for managing inference models and deployments. It can host Radiance, Avalon, Ninfer, llama.cpp, Basalt, SGLang, vLLM, and single-node TensorFold locally. A separate deployment controller manages images, models, and cluster endpoints for two-node TensorFold deployments. The LocalInfer panel is available in English and Simplified Chinese.
 
-## One bundle, three switches
+## One bundle, four switches
 
-Open **DSH → Plugins → LocalInfer** to toggle each component. All three are on by default. For a GUI-only setup, turn both skills off. Disabling the core triggers the [exit policy](#releasing-gpu-memory-on-exit). Enabled skills can still offer manual guidance without the core; their tools are unavailable.
+Open **DSH → Plugins → LocalInfer** to toggle each component. All four are on for new installations. Turn both skills off for a GUI-only setup; recipes need neither a skill nor an online model. Disabling the core triggers the [exit policy](#releasing-gpu-memory-on-exit). Enabled skills can still offer manual guidance without the core; their tools are unavailable.
 
 | Component | Purpose |
 | --- | --- |
 | LocalInfer · Local inference | The model library, engines, nodes and runtime management work independently of either skill. |
+| Recipes and market `localinfer-recipes` | Select a recipe and preset by weight in the **Model library**, then preview a new instance. **Engine management → Bundled recipes** still offers build drafts and tuning for matching deployments. |
 | Deployment skill `localinfer-deploy` | Ask AI to hand off a local deployment. `localinfer_handoff` lists registered runtimes or proposes a local model import. |
 | Maintenance skill `localinfer-maintain` | `localinfer_review` lists model IDs and statuses, distinguishes saved from loaded public tuning fields and can suggest a delta for supported local, non-RPC models. |
 
@@ -18,11 +19,60 @@ Check the reference, target and changes in **Model library → AI handoff**. Dis
 
 Use only with a model you trust to see the inputs, including any local path you provide. Never supply keys or shell commands. Summaries omit paths, environment values, raw logs and free text. Only allowlisted numeric, boolean and enumerated options can be proposed. Use the full editor for remaining parameters and multi-node configurations.
 
+### Deploy from existing weights
+
+Existing configurations stay under **Model library → My models**. A model groups weights, a weight represents files, a recipe describes a backend and matching rules, and a preset supplies tuning values. The instance is still the object you pin, configure and run. There is no mandatory conversion.
+
+1. Start from **Recipes** on a model card, scan a directory in settings, or choose **View matching recipes** on a completed download. In **Weights**, select a model, weights, recipe and preset. Verify the source instance and path when several instances share a file. Select a verified runtime for that backend if importing for the first time.
+2. Choose **Preview deployment**. Review the file, port, settings and memory estimate. **Create and edit only** opens the full editor. When eligible, use **Create and start** instead. Plans expire after five minutes, are single-use, and do not reserve ports or memory. Changes to inputs invalidate the review. Startup rechecks resources. A shortage or failed queue admission leaves the saved instance in place without stopping other models.
+3. For missing files, choose a **Recipe market** entry with an exact repository, revision and filename, such as Qwen2.5 0.5B Instruct Q4_K_M. Previewing the Hugging Face manifest goes online. Confirm the size and destination before downloading. Completion never starts a model. Generic templates do not specify download targets.
+
+Quick deployment supports **llama.cpp / GGUF** and **Basalt** on local loopback. Fresh GGUF imports start with CPU settings; existing instances retain their device settings. Recipes cannot silently enable GPU offload. Basalt requires NVIDIA CUDA to run. Register or verify a missing runtime in Engine management first. Use the existing controls for SSH, RPC, external endpoints, protected multi-node recipes and other engines. A match is not a hardware certification.
+
+**Reuse:** Linking or separating weights changes display groups, not files, paths or launch permissions. A separate instance references the original files. New downloads compare file digests and sizes against completed snapshots in the same managed storage root. Local reuse tries a copy-on-write clone or makes an independent verified copy, which may still require full disk space. Transfer estimates exclude manifests and protocol overhead. Changed reuse inputs require a new preview rather than silently downloading more.
+
+**Hugging Face cache:** After scanning a local Hub cache, a single-file snapshot pointing to a SHA-256-named blob in the same repository can suggest a digest-pinned recipe. Deployment preview hashes the actual file. A cache path is not a download receipt and a matching name is not proof. Generic recipes remain available for ordinary files, sharded weights and other layouts.
+
+### Large libraries and verification
+
+Studio first shows instances and counts. It fetches file, weight, market and installed-recipe details when needed. Unchanged matches can be reused. Retry a failed read in its own section. Long lists show a page at a time; search and filters apply to the entire list. Full parameter controls, pins and presets remain available.
+
+When deployment preview needs a SHA-256 check, a background worker reads the local file in chunks. Follow progress, pause, resume within 30 minutes or cancel. Resuming verifies file identity again. The checkpoint is in memory for this preview only. Leaving the page, reloading, disabling the component or a prolonged loss of connectivity requires a new preview. Studio allows one background preview at a time, up to six hours including pauses. The five-minute confirmation window starts only once the review is ready.
+
+Manual trials on one instance with different active named presets can be compared within the latest group of similar requests. The prompt, token limit, request mode, input and output token counts, and finish reason must match. Studio shows median latency and other metrics for up to five recent measurements per preset. It suggests a retest only with sufficiently consistent samples. The comparison sends no extra requests, switches no presets, stores no additional prompts or responses and clears on reload. It does not measure response quality.
+
+### Sources, updates and sharing
+
+- Browsing uses the local cache. The three bundled v2 deployment recipes cover generic GGUF, generic Basalt and a pinned Qwen example. Under **Recipe market → Manage sources**, import a v2 catalog as offline JSON or add a public `https://raw.githubusercontent.com/OWNER/REPO/REF/index.json` URL (template). No credentials, queries or redirects. Matching does not upload inventory. GitHub is contacted for the catalog only on explicit add or refresh. Failed refreshes preserve the cache.
+- Review the source yourself. Reusing an offline label replaces its whole catalog after confirmation. Different origins never cross-update. Recorded downgrades and changes under the same version are rejected. Catalogs cannot supply commands or environment variables. Source labels and version checks are not signatures or author verification.
+- Use **Installed** to preview compatible updates from the same source, recipe and preset. Compare old defaults, local changes and new settings. Unsafe migrations require manual review. A confirmed upgrade creates a separate instance. It preserves the original instance, presets and files. Opening the previous instance does not switch running services, redirect API traffic or restore deleted files.
+- Under **Weights → Existing instances → Export recipe**, select saved settings or a named preset. Review the resulting draft before sharing. Only allowed numerical settings are projected, not original names, paths, keys, GPU IDs or commands. For a contribution, extract one object from `recipes`, assign a public ID and version, and submit it for directory review. The plugin does not publish.
+- With Studio and Recipes enabled on a tool-capable host, `localinfer_recipes` lists cached entries or exports a draft. It cannot download, run or change sources. Disabling Recipes leaves weight management, existing instances and manual editing available.
+
+### Existing build and multi-node templates
+
+The catalog ships offline in the same package. No additional repository, installation or AI is required. Disabling this component removes recipe shortcuts, not filled drafts, jobs, presets or deployments. Manual builds, launches and exit protection remain with Studio.
+
+- **Source builds:** choose **Fill build draft**. llama.cpp and Basalt include a commit and archive SHA-256 for optional source fetching. Ninfer, Radiance, Avalon, SGLang and vLLM use local checkouts. Python builds also need a local wheelhouse. Replacing a draft requires confirmation. Review the generated plan, then start it separately.
+- **Multi-node tuning:** the Mia DeepSeek V4.1 Flash 1214 v1.5.1 template needs an existing two-node TensorFold plan with matching recipe, engine and checkpoint revisions. Open **Launch configuration → Save tuning as a new preset → Bundled recipe** and review changes before applying them to the copy. This sets a 32K window and shared pool, four slots, a 4096-token output limit, turns off vision and session persistence, and clears per-lane limits. Other settings remain editable. Save under a new name. An unmatched deployment remains manageable through the original interface.
+
+Templates do not include weights, images, controllers or toolchains. They do not automatically fetch, upgrade or synchronize engines or bypass launch checks.
+
 ## Quickstart
+
+> 0.9.0-rc.2 is a local candidate with the recipe market. The GitHub examples below install the published stable version 0.7.1 **without the recipes component**. Use the local tarball to try the candidate.
 
 Before upgrading, manually stop any older instances you want to shut down. The new version does not take ownership of services already running.
 
-### Install the prebuilt GitHub release
+### Install the local candidate with bundled recipes
+
+Verify the candidate against the accompanying `SHA256SUMS` and enter its absolute archive path under **Plugins → Add plugin**. Alternatively, fully quit Desktop and use the Desktop CLI:
+
+```sh
+dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.9.0-rc.2.tgz"
+```
+
+### Install the stable GitHub release (without bundled recipes)
 
 For **DSH Desktop**, open the app once to create its profile. Enable the Desktop command through **Manage dsh Command…** if needed, fully quit Desktop, and use that installation's `dsh` in a new terminal. [Desktop CLI guide](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#bundled-command-runtime)
 

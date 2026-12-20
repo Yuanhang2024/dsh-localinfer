@@ -194,6 +194,54 @@ test('async budget matches sync snapshots, RPC, node aliases, selected options a
   assert.equal(messages.length,2)
 })
 
+test('trial receipts distinguish two activations of the same saved preset and expire with the binding', t => {
+  const {manager,dir} = fixture(t), model=profile('a',artifact(dir),19001)
+  const preset={name:'test',updatedAt:'2026-12-18T07:00:00.000Z'}
+  model.launchPresets=[preset]
+  const state=manager.entry('a')
+  Object.assign(state,{status:'running',loadedModel:manager.loadedSnapshot(model,{preset})})
+  const first=manager.trialRun(model)
+  assert.match(first,/^[a-f0-9-]{36}$/)
+  assert.equal(manager.trialRun(model),first)
+  state.loadedModel=manager.loadedSnapshot(model,{preset})
+  assert.notEqual(manager.trialRun(model),first)
+  assert.equal(manager.trialRun({...model,launchPresets:[]}),undefined)
+  state.status='stopped'
+  assert.equal(manager.trialRun(model),undefined)
+})
+
+test('library detail reads only path evidence when cold and needs no worker on a hot catalog', async t => {
+  const {manager,store,dir} = fixture(t), messages = observeMessages(t), path = artifact(dir)
+  store.update(config => {config.models = [profile('a',path,19001),profile('b',path,19002)]})
+  manager.library.entries = [{path,kind:'main',format:'ninfer',available:true,files:[]}]
+  const cold = await manager.libraryDetail()
+  assert.deepEqual(cold.library,manager.librarySnapshot())
+  assert.deepEqual(cold.library.entries[0].profileIds,['a','b'])
+  assert.equal(messages.length,1)
+  assert.deepEqual(messages[0].input.artifacts,[])
+  assert.deepEqual(messages[0].input.paths,[])
+  const full = await manager.status({lazy:true})
+  assert.equal(full.library.token,cold.token)
+  const count = messages.length
+  assert.deepEqual(await manager.libraryDetail(),cold)
+  assert.equal(messages.length,count)
+})
+
+test('a saturated preview queue still admits a single coalesced nonempty library read', async t => {
+  const {manager,store,dir} = fixture(t), path = artifact(dir), messages = observeMessages(t)
+  store.update(config => {config.models = [profile('a',path,19001)]})
+  manager.library.entries = [{path,kind:'main',format:'ninfer',available:true,files:[]}]
+  const pending = Array.from({length:12},(_,i) => manager.previewResourcesAsync('a',{options:{'max-context':8192+i}}))
+  const readings = Promise.all([manager.libraryDetail(),manager.libraryDetail()])
+  assert.equal(manager.resourcePool.queue.length,13)
+  await assert.rejects(manager.previewResourcesAsync('a',{options:{'max-context':7777}}),{code:'RESOURCE_QUEUE_FULL'})
+  const [first,second] = await readings
+  assert.equal(first.library.entries[0].profileIds[0],'a')
+  assert.deepEqual(first,second)
+  await Promise.all(pending)
+  assert.equal(messages.filter(row=>row.kind==='library').length,1)
+})
+
 test('preview queue bounds work, cancels superseded jobs and closes with no stranded waiters', async t => {
   const {manager,store,dir} = fixture(t)
   store.update(config => {config.models = [profile('a',artifact(dir),19001)]})
@@ -202,6 +250,9 @@ test('preview queue bounds work, cancels superseded jobs and closes with no stra
     i === 3 ? {signal:controller.signal} : {}))
   const outcomes = Promise.allSettled(pending)
   await assert.rejects(manager.previewResourcesAsync('a',{options:{'max-context':7777}}),{code:'RESOURCE_QUEUE_FULL'})
+  const empty = await manager.libraryDetail()
+  assert.deepEqual(empty.library.entries,[])
+  assert.equal((await manager.libraryDetail()).token,empty.token)
   controller.abort()
   const worker = manager.resourcePool.worker
   await manager.close()

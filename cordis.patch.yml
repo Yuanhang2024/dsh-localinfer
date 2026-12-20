@@ -2,6 +2,9 @@
     - id: localinfer-studio
       name: dsh-localinfer
       config: {}
+    - id: localinfer-recipes
+      name: dsh-localinfer/recipes
+      config: {}
     - id: localinfer-deploy
       name: dsh-localinfer/deploy
       config: {}

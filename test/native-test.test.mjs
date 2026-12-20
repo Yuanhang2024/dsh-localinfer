@@ -34,6 +34,25 @@ test('native test dispatches canonical provider through prepared native stream a
   assert.equal(f.state.metrics, result.metrics)
 })
 
+test('the response credits only a stable host-side run, never a request-supplied ID or a concurrent replacement', async () => {
+  for (const native of [false,true]) for (const changed of ['no','config','run']) {
+    const {manager,llm} = fixture()
+    manager.config = {}
+    let run='original'
+    manager.trialRun = () => run
+    const rotate = () => {
+      if (changed === 'config') manager.config = {}
+      if (changed === 'run') run='replacement'
+    }
+    manager.test = async () => {rotate();return {ok:true,text:'ok'}}
+    const prepare = llm.prepareCall
+    llm.prepareCall = async (...args) => {rotate();return prepare(...args)}
+    const result=await runNativeTest(native ? llm : null,manager,{id:'bound',prompt:'test',trialRun:'forged'})
+    assert.equal(result.text,'ok')
+    assert.equal(result.trialRun,changed==='no'?'original':undefined)
+  }
+})
+
 test('native test uses actual loaded reasoning capability instead of an edited draft', async () => {
   const f = fixture({ model: { id: 'bound', status: 'running', reasoningMode: 'toggle', loadedModel: { id: 'bound', reasoningMode: 'none' } } })
   await runNativeTest(f.llm, f.manager, { id: 'bound', prompt: 'test', reasoningEffort: 'medium' })

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createRecipeBook } from '../lib/recipes.js';
 
 const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
 const english = JSON.parse(await readFile(new URL('../lib/locale-en.json', import.meta.url), 'utf8'));
@@ -93,7 +94,7 @@ const previewCommand = "fixture --name 'with spaces'\nrank-wrapper";
 const previewResponse = (revision, fingerprint = 'saved-preview') => ({ id: 'managed', revision, fingerprint,
   command: previewCommand, ranks: [{ name: 'Rank 0', command: 'fixture-rank --zero' }, { name: 'Rank 1', command: 'fixture-rank --one' }], warnings: ['Preview warning'] });
 
-function launchFixture(t, row = {}) {
+function launchFixture(t, row = {}, catalog) {
   let saved = defaultOptions();
   let handler;
   const calls = [], copies = [];
@@ -103,6 +104,7 @@ function launchFixture(t, row = {}) {
   const controller = exports.createController({ fetch: async (url, options) => {
     const path = url.slice(exports.API.length), body = options.body ? JSON.parse(options.body) : undefined;
     calls.push({ path, body, request: options });
+    if (path === '/status' && catalog) return response(catalog);
     if (path === '/locale/en') return response(english);
     if (path === '/deployments') return body ? response({ ok: true }) : response({ models: [model] });
     if (path === '/launch/preferences') {
@@ -1242,6 +1244,54 @@ test('managed variant handoff forks the manual draft, requires a unique name and
   assert.equal(String(f.field('PARALLEL').props.value),'2');
   assert.match(contents(f.view()), /已另存「Batch copy」/);
   assert.deepEqual(f.calls.filter(call=>call.body).map(call=>call.body.action),['options','load-preset','save-preset']);
+});
+
+test('bundled Mia tuning is version-locked, targets only a copy and cannot overwrite a changed draft', async t => {
+  const id='managed', recipes = createRecipeBook().snapshot(), [row] = recipes.deployments;
+  row.targets = [id];
+  const catalog = { models:[], schema:[], settings:{}, recipes };
+  const f = launchFixture(t,{backendId:'tensorfold', repo:row.repo, revision:row.revision, rankCount:2,
+    nodeIds:['a','b'],status:'stopped',pair:{status:'stopped',ranks:[]}},catalog);
+  const options = defaultOptions();
+  const fields = [...options.fields, ...['TF_REF','RECIPE_REVISION','MAX_TOKENS','VISION','SESSIONS'].map(key=>({key,label:key,group:'Options',
+    ...(['TF_REF','RECIPE_REVISION'].includes(key)?{readonly:true,type:'string'}:key==='MAX_TOKENS'?{type:'integer',min:1,max:65536}:{type:'boolean'})}))];
+  const values = {...options.values, TF_REF:row.engineCommit,RECIPE_REVISION:row.recipeCommit,MAX_TOKENS:256,VISION:true,SESSIONS:true};
+  f.options({fields,values,laneContexts:[1024,2048]});
+  assert.equal(await f.controller.refresh(),true);
+  await f.open();
+  const ctrl = key=>f.byProp('data-'+key,id), editor = ()=>f.controller.getSnapshot().deploymentLaunchEditors[id];
+  assert.equal(elements(f.view()).some(node=>node.props['data-recipe-tune']),false);
+  assert.equal(await ctrl('variant-open').props.onClick(),true);
+  const original = editor().draft;
+  const old = ctrl('recipe-tune').props.onClick;
+  f.change(f.field('PARALLEL'),'3');
+  assert.equal(old(),false);
+  const oldBook = ctrl('recipe-tune').props.onClick;
+  delete catalog.recipes;
+  await f.controller.refresh(true);
+  assert.equal(oldBook(),false);
+  assert.equal(elements(f.view()).some(node=>node.props['data-recipe-tune']),false);
+  for (const mismatch of [{engineCommit:'b'.repeat(40)}, {recipeCommit:'c'.repeat(40)}, {revision:'other'}, {targets:[]}]) {
+    catalog.recipes = {...recipes, deployments:[{...row,...mismatch}]};
+    await f.controller.refresh(true);
+    assert.equal(elements(f.view()).some(node=>node.props['data-recipe-tune']),false);
+    if (!mismatch.targets) assert.match(contents(f.view()),/无法核对内置配方/);
+  }
+  catalog.recipes = {...recipes, deployments:[{...row, values:{...row.values,PARALLEL:99}}]};
+  await f.controller.refresh(true);
+  assert.match(contents(f.view()),/当前参数或字段范围不兼容/);
+  assert.equal(elements(f.view()).some(node=>node.props['data-recipe-tune']),false);
+  catalog.recipes = recipes;
+  await f.controller.refresh(true);
+  assert.equal(ctrl('recipe-tune').props.onClick(),true);
+  assert.deepEqual(plain(editor().variant.draft.values),{...values,...row.values});
+  assert.deepEqual(plain(editor().variant.draft.laneContexts),[]);
+  assert.equal(editor().draft,original);
+  assert.deepEqual(plain(editor().draft.values),values);
+  assert.deepEqual(plain(editor().variant.draft.args),plain(original.args));
+  assert.deepEqual(f.calls.filter(call=>call.body).map(call=>call.body.action),['options']);
+  assert.equal(await ctrl('variant-cancel').props.onClick(),true);
+  assert.deepEqual(plain(editor().draft.laneContexts),[1024,2048]);
 });
 
 test('portable tuning accepts only a revision-bound typed patch and retains protected values and literal argv', async t => {

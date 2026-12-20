@@ -1,6 +1,6 @@
 {
   "name": "dsh-localinfer",
-  "version": "0.7.1",
+  "version": "0.9.0-rc.2",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -8,7 +8,7 @@
     "url": "git+https://github.com/Yuanhang2024/dsh-localinfer.git"
   },
   "type": "module",
-  "description": "LocalInfer model management with independently switchable deployment and maintenance skills.",
+  "description": "LocalInfer model and weight management with an optional recipe market, deployment and maintenance skills.",
   "main": "lib/index.js",
   "scripts": {
     "test": "node scripts/test.mjs core",
@@ -17,16 +17,20 @@
     "test:host": "node scripts/test.mjs host",
     "test:deployment": "node scripts/test.mjs deployment",
     "test:install": "node scripts/test-install.mjs",
+    "test:perf": "node scripts/perf.mjs --check",
     "check:package": "node scripts/release.mjs check-package",
     "pack:release": "node scripts/release.mjs pack-release",
     "export:source": "node scripts/release.mjs export-source"
   },
   "exports": {
     ".": "./lib/index.js",
+    "./recipes": "./lib/recipes.js",
     "./deploy": "./lib/skill-deploy.js",
     "./maintain": "./lib/skill-maintain.js",
     "./locale/*.json": "./components/studio/locale/*.json",
     "./icon": "./components/studio/icon.svg",
+    "./recipes/locale/*.json": "./components/recipes/locale/*.json",
+    "./recipes/icon": "./components/recipes/icon.svg",
     "./deploy/locale/*.json": "./components/deploy/locale/*.json",
     "./deploy/icon": "./components/deploy/icon.svg",
     "./maintain/locale/*.json": "./components/maintain/locale/*.json",
@@ -37,6 +41,7 @@
   "files": [
     "lib",
     "components",
+    "recipes/catalog.json",
     "skills",
     "cordis.patch.yml",
     "README.md",

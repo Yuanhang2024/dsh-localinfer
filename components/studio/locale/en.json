@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "LocalInfer · Local inference",
-    "description": "Manage models, engines, devices and deployments. Both handoff skills have separate switches. Stop managed services before disabling the core."
+    "description": "Manage models, engines, devices and deployments. Bundled recipes and both skills have separate switches. Stop managed services before disabling the core."
   }
 }

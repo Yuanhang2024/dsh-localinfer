@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createRecipeBook } from '../lib/recipes.js';
+import { compactCatalog } from '../lib/studio-live.js';
 
 const clientPath = new URL('../lib/client.js', import.meta.url);
 const source = await readFile(clientPath, 'utf8');
@@ -2302,6 +2304,102 @@ test('discrete hardware gets independent memory rings and missing measurements s
   assert.equal(strings(unknown), '未知');
   assert.match(unknown.props['aria-label'], /占用率未知/);
   controller.dispose();
+});
+
+test('bundled recipes appear only when attached, prefill source drafts and never start a job', async t => {
+  const { controller, api, exports, React, render } = setup(localinferFixture()), source = attachSourceBuilds(api);
+  t.after(() => controller.dispose());
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  await controller.refresh();
+  assert.equal(controller.navigate('engines','recipes'), false);
+  assert.equal(elements(enginePage(view, 'build'), n => n.props.id === 'li-engine-recipes').length, 0);
+  api.data.recipes = createRecipeBook().snapshot();
+  const { pin } = api.data.recipes.builds.find(item => item.backendId === 'llamacpp');
+  await controller.refresh(true);
+  const tree = enginePage(view,'recipes');
+  assert.equal(elements(tree, n => n.props['data-recipe-build']).length, 7);
+  assert.match(strings(tree), /DeepSeek V4.1 Flash 1214.*未找到版本匹配/);
+  assert.equal(elements(tree, n => n.props['data-recipe-target']).length, 0);
+  assert.equal(unique(tree,'data-recipe-fill','llamacpp').props.onClick(),true);
+  await controller.refreshSources();
+  const snapshot = () => controller.getSnapshot();
+  assert.equal(snapshot().view.section,'build');
+  assert.equal(snapshot().sourceDraft.revision,pin.gitCommit);
+  assert.equal(snapshot().sourceDraft.sourcePath,'');
+  assert.equal(unique(view(),'id','ninfer-path-fetchSha256').props.value,pin.sha256);
+  assert.equal(await controller.fetchSource({backendId:'llamacpp',revision:'a'.repeat(40),sha256:pin.sha256}),false);
+  assert.match(strings(view()),/获取版本与构建版本不同/);
+  const draft = { ...snapshot().sourceDraft, sourcePath:'/fixture/llama', dependencyDirectory:'/fixture/dep' };
+  controller.editSourceDraft(draft);
+  assert.deepEqual(source.writes, []);
+  await controller.planSourceBuild(exports.sourceBuildInput(draft));
+  assert.deepEqual(source.writes,[{action:'plan',backendId:'llamacpp',revision:pin.gitCommit,accelerator:'auto',jobs:2,sourcePath:'/fixture/llama',dependencyDirectory:'/fixture/dep'}]);
+  const before = snapshot().sourcePlan;
+  const choose = () => unique(view(),'data-recipe-fill','ninfer').props.onClick();
+  assert.equal(controller.navigate('engines','recipes'),true);
+  let focused = false;
+  unique(view(),'data-recipe-fill','ninfer').props.onClick({currentTarget:{focus(){focused=true;}}});
+  const cancel = element(view(),n=>n.type==='button' && n.props.autoFocus && n.props['aria-describedby']==='li-recipe-warning-ninfer');
+  cancel.props.onClick();
+  assert.equal(focused,true);
+  assert.equal(elements(view(),n=>n.props['data-recipe-replace']).length,0);
+  choose();
+  const replace = () => unique(view(),'data-recipe-replace','ninfer').props.onClick;
+  const stale = replace();
+  assert.equal(snapshot().sourcePlan,before);
+  assert.equal(snapshot().sourceDraft,draft);
+  controller.editSourceDraft({...draft, jobs:'3'});
+  assert.equal(stale(),false);
+  choose();
+  assert.equal(replace()(),true);
+  assert.equal(snapshot().sourcePlan,null);
+  assert.equal(snapshot().sourceDraft.backendId,'ninfer');
+  assert.equal(snapshot().sourceDraft.accelerator,'cuda');
+  assert.equal(snapshot().sourceDraft.dependencyDirectory,'');
+  assert.equal(snapshot().sourceFetchDraft.sha256,'');
+  controller.navigate('engines','recipes');
+  choose();
+  const old = replace(), prior = snapshot().sourceDraft;
+  delete api.data.recipes;
+  await controller.refresh(true);
+  assert.equal(snapshot().view.section,'runtimes');
+  assert.equal(old(),false);
+  assert.equal(snapshot().sourceDraft,prior);
+  assert.deepEqual(source.writes.map(item=>item.action),['plan']);
+  assert.equal(api.calls.some(call=>call.path.startsWith('/deployments')),false);
+});
+
+test('a recipe draft accepts the explicitly requested source job, never matching history or a stale shortcut', async t => {
+  const data = localinferFixture();
+  data.recipes = createRecipeBook().snapshot();
+  const { pin } = data.recipes.builds.find(item => item.backendId === 'llamacpp');
+  data.recipes.deployments[0].targets = ['fixture-pair'];
+  const { controller, api, exports, React, render } = setup(data), source = attachSourceBuilds(api);
+  t.after(() => controller.dispose());
+  source.jobs.push({id:'older-fetch', backendId:'llamacpp',type:'fetch',status:'succeeded',sourcePath:'/old/source',sourceManifest:{gitCommit:pin.gitCommit}});
+  let fillPath;
+  React.useEffect = effect => { if (React.componentName === 'SourceBuilds') fillPath = effect; };
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  await controller.refresh();
+  const tree = enginePage(view,'recipes');
+  const target = unique(tree,'data-recipe-target','fixture-pair').props.onClick;
+  assert.equal(unique(tree,'data-recipe-fill','llamacpp').props.onClick(),true);
+  assert.equal(target(),false);
+  await controller.refreshSources();
+  assert.equal(elements(view(),node=>node.props['data-engine-open-job']==='older-fetch').length,0);
+  fillPath();
+  assert.equal(controller.getSnapshot().sourceDraft.sourcePath,'');
+  assert.equal(await controller.fetchSource({backendId:'llamacpp',revision:pin.gitCommit,sha256:pin.sha256}),true);
+  Object.assign(source.jobs[0],{status:'succeeded',sourcePath:'/verified/source',sourceManifest:{gitCommit:pin.gitCommit}});
+  await controller.refreshSources(true);
+  view(); fillPath();
+  assert.equal(controller.getSnapshot().sourceDraft.sourcePath,'/verified/source');
+  assert.deepEqual(source.writes.map(item=>item.action),['fetch']);
+  api.handlers.set('/deployments',()=>reply({models:[]}));
+  assert.equal(unique(enginePage(view,'recipes'),'data-recipe-target','fixture-pair').props.onClick(),true);
+  assert.equal(controller.getSnapshot().view.focusId,'fixture-pair');
+  await controller.refreshDeployments();
+  assert.equal(api.calls.some(call=>call.path.startsWith('/deployments') && call.body),false);
 });
 
 test('source form links to hardware, reviews exact commands and prevents starting changed or blocked plans', async () => {
@@ -6869,4 +6967,1037 @@ test('handoff never overrides edits, a hidden backend, stale selection or a navi
   assert.deepEqual(calls().map(row=>row.action),['dismiss','take']);
   api.data.handoff={deploy:false,maintain:false,items:[]};await controller.refresh(true);
   assert.equal(elements(view(),el=>el.props['data-handoff-open']).length,0);
+});
+
+// Recipe Studio: exercise the existing Studio/controller fixture, including
+// real tab and model detail controls. All network and time are fixture-owned.
+async function recipeWorkspace(t, prepare = () => {}) {
+  const data = localinferFixture(), id = 'llamacpp-profile';
+  const model = data.models.find(row => row.id === id);
+  model.launchPresets = [{name:'Work', updatedAt:'2026-11-01'}];
+  data.revision = 12;
+  data.managedStorage = {path:'/fixture/storage'};
+  const remote = {repo:'owner/quantized', revision:'c'.repeat(40), filename:'test.gguf', sha256:'a'.repeat(64)};
+  const definition = {id:'sample/gguf', title:'Sample GGUF', backendId:'llamacpp', format:'gguf', version:'2.0.0',
+    presets:[{id:'work', title:'Focused', options:{'ctx-size':8192}}, {id:'small', title:'Compact', options:{'ctx-size':4096}}]};
+  const local = {...definition, key:'local', sourceId:'builtin'};
+  data.recipeStudio = {revision:12, token:'token-1', enabled:true, installed:[], sources:[{id:'builtin', label:'Bundled'}],
+    models:[{id:'q', title:'Q', weightIds:['w']}],
+    weights:[{id:'w', modelId:'q', title:'Q4', format:'gguf', complete:true, bytes:2048, quantization:'Q4',
+      locations:[{nodeId:'local', path:'/fixture/model.gguf', modelIds:[id], complete:true}], modelIds:[id],
+      compatibleBackends:['llamacpp'], deploymentIds:[], recipeKeys:['local']}],
+    recipes:[{...local, id:'sample/remote', title:'Downloadable', key:'download', match:remote}, local]};
+  prepare(data.recipeStudio, data, id);
+  const {api, controller, render, React, exports, sandbox} = setup(data);
+  sandbox.TextEncoder = TextEncoder;
+  t.after(() => controller.dispose());
+  const view = () => render(React.createElement(exports.Studio, {controller}));
+  const by = (key, value) => unique(view(), 'data-recipe-' + key, value);
+  const select = (field, value) => by('field', field).props.onChange({target:{value}});
+  const action = name => {
+    const button = by('action', name);
+    assert.ok(!button.props.disabled, `${name} should be enabled`);
+    return button.props.onClick();
+  };
+  const calls = () => api.calls.filter(row => row.path === '/recipe-studio').map(row => row.body);
+  const plan = {planId:'review', expiresAt:api.runtime.now()+45000, backendId:'llamacpp', recipeId:local.id, name:'New instance',
+    presetId:'work', options:{'ctx-size':8192}, runtimeId:'llama', modelId:id, port:8086, canStart:true, warnings:['Check placement']};
+  api.handlers.set('/recipe-studio', body => {
+    if (body.action === 'preview') return reply({plan:{...plan, presetId:body.presetId, modelId:body.modelId}});
+    if (body.action === 'apply') {
+      api.data.models.push({...model, id:'copy', name:'New instance', port:8086});
+      api.data.recipeStudio.token='token-2';
+      return reply({ok:true,id:'copy',revision:13,...(body.start ? {warning:'Created but not queued'} : {})});
+    }
+    if (body.action === 'export') return reply({catalog:{formatVersion:2,recipes:[definition]}});
+    return reply({ok:true});
+  });
+  await controller.refresh();
+  return {api,controller,id,by,view,select,action,calls,plan,definition,remote};
+}
+
+test('recipe studio: model shortcut, automatic choices, review, explicit start, and full editor preserve the original', async t => {
+  const {api, controller, id, by, view, select, action, calls, plan} = await recipeWorkspace(t);
+  controller.edit(id,{port:'22551'});
+  assert.equal(elements(view(), row => row.props['data-primary-section']).length,5);
+  by('open',id).props.onClick();
+  assert.equal(unique(view(),'id','li-recipe-weights').props['aria-selected'],true);
+  assert.deepEqual(['model','weight','recipe','preset','target'].map(field => by('field',field).props.value),['q','w','local','work','model:'+id]);
+  assert.match(strings(view()),/未保存的修改会保留/);
+  select('preset','small');
+  assert.deepEqual(calls(),[]);
+  plan.resources={unified:true,systemBytes:2048,availableBytes:4096,deviceBytes:11111,deviceAvailableBytes:22222,cards:1,complete:false};
+  const pending = action('preview');
+  assert.match(strings(view()),/正在检查文件/);
+  assert.equal(unique(view(),'data-library-add','import').props.disabled,true);
+  assert.equal(unique(view(),'data-connect-existing-service',true).props.disabled,true);
+  assert.equal(unique(view(),'data-library-open','downloads').props.disabled,true);
+  assert.equal(by('action','preview').props.disabled,true);
+  assert.equal(await pending,true);
+  assert.deepEqual(calls(),[{action:'preview',weightId:'w',recipeKey:'local',presetId:'small',modelId:id,token:'token-1'}]);
+  assert.match(strings(view()),/Check placement/);
+  assert.match(strings(view()),/统一内存/);
+  assert.match(strings(view()),/下限/);
+  assert.doesNotMatch(strings(view()),/11,111|22,222/);
+  const start = by('action','start').props.onClick;
+  const submitted = start();
+  assert.equal(await start(),false);
+  assert.equal(await submitted,true);
+  assert.deepEqual(calls()[1],{action:'apply',planId:'review',token:'token-1',start:true});
+  assert.equal(calls().length,2);
+  assert.equal(api.calls.some(row => ['/start','/stop','/configure'].includes(row.path)),false);
+  assert.equal(controller.getSnapshot().drafts[id].value.port,'22551');
+  assert.equal(controller.getSnapshot().view.id,'copy');
+  assert.equal(controller.getSnapshot().presetChoices['model:copy'].choice.mode,'manual');
+  assert.ok(unique(view(),'data-model-detail','copy'));
+  assert.match(strings(view()),/Created but not queued/);
+});
+
+test('recipe studio: catalog changes, expired plans, edited choices, conflicts and leaving the view invalidate confirmations', async t => {
+  const {api,controller,view,by,action,select,calls,plan} = await recipeWorkspace(t);
+  tab(view,'li-recipe-market');
+  assert.equal(by('key','local').props['aria-pressed'],true);
+  assert.equal(await action('preview'),true);
+  const old = by('action','start').props.onClick;
+  select('preset','small');
+  assert.equal(await old(),false);
+  assert.equal(await action('preview'),true);
+  const timer = [...api.timers.values()].find(row => row.delay === 45000);
+  const expired = by('action','apply').props.onClick;
+  timer.callback();
+  assert.equal(await expired(),false);
+  assert.match(strings(view()),/预览已过期/);
+  assert.equal(await action('preview'),true);
+  const runtimeChanged=by('action','start').props.onClick;
+  api.data.runtimes[0].status='unavailable';await controller.refresh(true);
+  assert.match(strings(view()),/预览已过期/);
+  assert.equal(await runtimeChanged(),false);
+  api.data.runtimes[0].status='ready';await controller.refresh(true);
+  assert.equal(await action('preview'),true);
+  const stale = by('action','start').props.onClick;
+  api.data.recipeStudio.token='changed';await controller.refresh(true);
+  assert.equal(await stale(),false);
+  assert.match(strings(view()),/预览已过期/);
+  api.handlers.set('/recipe-studio',()=>reply({error:{message:'Catalog changed'}},409));
+  assert.equal(await action('preview'),false);
+  assert.match(strings(view()),/Catalog changed/);
+  let finish;
+  api.handlers.set('/recipe-studio',()=>new Promise(resolve=>{finish=()=>resolve(reply({plan}));}));
+  const pending=action('preview');
+  controller.navigate('hardware');finish();
+  assert.equal(await pending,false);
+  assert.equal(controller.getSnapshot().recipeTask,null);
+  assert.ok(calls().every(row => row.action==='preview'));
+});
+
+test('recipe studio: scanned and downloaded files use opaque IDs and ready runtimes without any registered model', async t => {
+  const {by,view,action,select,calls,plan} = await recipeWorkspace(t,(studio,data)=>{
+    data.models=[];
+    Object.assign(studio.weights[0],{modelIds:[],locations:[
+      {nodeId:'local',path:'/fixture/a.gguf',entryId:'entry-a',complete:true,modelIds:[]},
+      {nodeId:'local',path:'/fixture/other/a.gguf',downloadId:'job-b',complete:true,modelIds:[]},
+      {nodeId:'remote',path:'/should/not/display',entryId:'remote',complete:true,modelIds:[]}]});
+  });
+  plan.canStart=false;
+  tab(view,'li-recipe-weights');
+  assert.equal(by('field','runtime').props.value,'llama');
+  assert.equal(elements(by('field','target'),row=>row.type==='option').length,2);
+  assert.match(strings(by('field','target')),/\/fixture\/a\.gguf.*\/fixture\/other\/a\.gguf/);
+  assert.doesNotMatch(strings(view()),/should\/not\/display/);
+  assert.equal(await action('preview'),true);
+  assert.equal(elements(view(),row=>row.props['data-recipe-action']==='start').length,0);
+  select('target','download:job-b');
+  assert.equal(await action('preview'),true);
+  assert.match(strings(by('origin','download:job-b')),/\/fixture\/other\/a\.gguf/);
+  assert.equal(await action('apply'),true);
+  assert.deepEqual(calls(),[
+    {action:'preview',weightId:'w',recipeKey:'local',presetId:'work',token:'token-1',entryId:'entry-a',runtimeId:'llama'},
+    {action:'preview',weightId:'w',recipeKey:'local',presetId:'work',token:'token-1',downloadId:'job-b',runtimeId:'llama'},
+    {action:'apply',planId:'review',token:'token-1',start:false}]);
+});
+
+test('recipe studio: indicate unverified HF cache hints and offer local preview, not a default download', async t => {
+  const {view,action,calls,plan} = await recipeWorkspace(t, studio => {
+    const {repo,revision,sha256} = studio.recipes[0].match
+    Object.assign(studio.weights[0],{hubCache:{repo,revision,sha256},recipeKeys:['download','local']})
+  })
+  plan.recipeId = 'sample/remote'
+  tab(view,'li-recipe-market')
+  assert.match(strings(view()),/Hugging Face 缓存候选.*SHA-256/)
+  assert.deepEqual(calls(),[])
+  assert.equal(await action('preview'),true)
+  assert.deepEqual(calls().map(row=>row.action),['preview'])
+  assert.doesNotMatch(strings(view()),/Hugging Face 缓存候选/)
+})
+
+test('recipe studio: source cache is passive; imports, subscription, sync and removal are all explicit', async t => {
+  const url='https://raw.githubusercontent.com/team/recipes/main/index.json';
+  const {api,by,view,select,action,calls,definition} = await recipeWorkspace(t,studio=>{
+    studio.sources.push({id:'local-a',label:'My pack'},{id:'github-a',label:'team/recipes',url});
+    studio.warning='Checking recovery';
+  });
+  tab(view,'li-recipe-market');
+  select('query','nonexistent');
+  assert.match(strings(view()),/暂无匹配的配方/);
+  assert.match(strings(view()),/Checking recovery/);
+  await action('sources');
+  select('url',url+'?key=not-allowed');
+  assert.equal(by('action','subscribe').props.disabled,true);
+  select('label','  My pack ');
+  select('json','broken');
+  await action('import');
+  assert.match(strings(view()),/有效的 v2/);
+  select('json','中'.repeat(180000));await action('import');
+  assert.match(strings(view()),/不能超过 512 KiB/);
+  const catalog={formatVersion:2,recipes:[definition]};
+  select('json',JSON.stringify(catalog));await action('import');
+  assert.match(strings(view()),/确认替换/);
+  assert.deepEqual(calls(),[]);
+  assert.equal(await action('import'),true);
+  select('url','  '+url+' ');assert.equal(await action('subscribe'),true);
+  assert.equal(await by('refresh','github-a').props.onClick(),true);
+  by('remove','local-a').props.onClick();
+  assert.equal(calls().length,3);
+  assert.equal(await action('remove'),true);
+  assert.deepEqual(calls(),[{action:'import',label:'My pack',catalog,token:'token-1'},
+    {action:'subscribe',url,token:'token-1'},{action:'refresh',sourceId:'github-a',token:'token-1'},
+    {action:'remove',sourceId:'local-a',token:'token-1'}]);
+  assert.ok(api.calls.every(row=>['/status','/recipe-studio'].includes(row.path)));
+});
+
+test('recipe studio: reusable files and exact manifest appear before one confirmed market download', async t => {
+  const {api,controller,by,view,action,select,calls,remote} = await recipeWorkspace(t);
+  const manifest={id:'files',expiresAt:api.runtime.now()+60000,provider:'huggingface',network:'dual',repo:remote.repo,revision:remote.revision,
+    files:[{path:remote.filename,size:1024}],filesTotal:1,bytesTotal:1024,bytesToDownload:0,filesReusable:1,bytesReusable:1024};
+  const job={...manifest,id:'job',status:'queued',filesDone:0,bytesDone:0};
+  api.handlers.set('/recipe-studio',body=>reply(body.action==='download'?{plan:manifest}:{ok:true,job}));
+  tab(view,'li-recipe-market');
+  by('key','download').props.onClick();
+  select('preset','small');
+  assert.deepEqual(calls(),[]);
+  assert.equal(await action('download'),true);
+  assert.match(strings(view()),/可复用 1 个文件/);
+  assert.match(strings(view()),/预计下载 0 B/);
+  assert.equal(calls().length,1);
+  const start=element(view(),row=>row.type==='button'&&strings(row)==='开始下载');
+  assert.equal(await start.props.onClick(),true);
+  assert.deepEqual(calls(),[{action:'download',recipeKey:'download',token:'token-1'},{action:'download-start',planId:'files',token:'token-1'}]);
+  assert.equal(controller.getSnapshot().view.section,'downloads');
+  assert.deepEqual(json(controller.getSnapshot().modelDownloads.recipeHistory),[{jobId:'job',recipeKey:'download',presetId:'small'}]);
+  assert.ok(unique(view(),'data-model-download-job','job'));
+  const path='/fixture/storage/test.gguf';
+  const studio=api.data.recipeStudio;
+  studio.weights.push({...studio.weights[0],id:'new-weight',modelIds:[],recipeKeys:['local','download'],
+    locations:[{nodeId:'local',path,downloadId:'job',complete:true,modelIds:[]}]});
+  studio.models[0].weightIds.push('new-weight');
+  api.handlers.set('/model-downloads',()=>reply({jobs:[{...job,status:'completed',path:'/fixture/storage',importPaths:[path],
+    filesDone:1,bytesDone:1024,bytesReused:1024,filesReused:1}]}));
+  const stop=controller.watchModelDownloads();
+  await flush();
+  assert.match(strings(view()),/已复用 1 个文件/);
+  by('download','job').props.onClick();
+  stop();
+  assert.equal(by('field','weight').props.value,'new-weight');
+  assert.equal(by('field','recipe').props.value,'download');
+  assert.equal(by('field','target').props.value,'download:job');
+  assert.equal(by('field','preset').props.value,'small');
+  assert.equal(calls().length,2,'following the completed download does not deploy it');
+  tab(view,'li-recipe-mine');
+  unique(view(),'data-library-add','import').props.onClick();
+  assert.ok(element(view(),item=>item.props.name==='importModelPath'));
+  controller.navigate('parameters','downloads');
+  const completed=unique(view(),'data-model-download-job','job');
+  assert.equal(elements(completed,row=>row.props['data-recipe-download']).length,0,'the saved import draft must not offer a conflicting recipe flow');
+  assert.match(strings(completed),/导入模型/);
+});
+
+test('recipe studio: export reads a public saved preset, upgrades stay on the same preset and old instance is one click away', async t => {
+  const {api,controller,id,by,view,select,action,calls,plan,definition} = await recipeWorkspace(t,(studio,data,id)=>{
+    studio.installed=[{modelId:id,recipeId:'sample/gguf',recipeTitle:'Sample GGUF',version:'1.0.0',sourceId:'builtin',
+      weightId:'w',presetId:'small',presetTitle:'Compact',updateKey:'local',previousModelId:'old'}];
+    data.models.push({...data.models.find(row=>row.id===id),id:'old',name:'Original'});
+  });
+  tab(view,'li-recipe-weights');
+  by('export',id).props.onClick();
+  select('exportName','Work');
+  assert.equal(await action('export'),true);
+  const output=element(view(),row=>row.type==='textarea'&&row.props.readOnly);
+  assert.deepEqual(JSON.parse(output.props.value),{formatVersion:2,recipes:[definition]});
+  assert.deepEqual(calls()[0],{action:'export',token:'token-1',modelId:id,presetName:'Work'});
+  tab(view,'li-recipe-installed');
+  plan.migration={previousVersion:'1.0.0',keptKeys:['parallel'],changedKeys:['ctx-size']};
+  assert.equal(by('field','preset').props.disabled,true);
+  assert.equal(await action('preview'),true);
+  assert.equal(calls()[1].presetId,'small');
+  assert.equal(calls()[1].modelId,id);
+  assert.match(strings(view()),/保留手动修改的参数：parallel/);
+  assert.match(strings(view()),/新版更新的参数：ctx-size/);
+  by('previous','old').props.onClick();
+  assert.equal(controller.getSnapshot().view.id,'old');
+  assert.equal(api.calls.some(row=>row.path==='/stop'||row.path==='/start'),false);
+});
+
+test('recipe studio: core-only view retains grouping, existing RPC links and manual editor without exposing recipe actions', async t => {
+  const {api,by,view,select,action,calls,id} = await recipeWorkspace(t,studio=>{
+    studio.enabled=false;studio.recipes=[];studio.sources=[];
+    studio.models.push({id:'z',title:'Other',weightIds:['w2']});
+    studio.weights.push({...studio.weights[0],id:'w2',modelId:'z',modelIds:[],deploymentIds:['tp2']});
+  });
+  assert.equal(elements(view(),row=>row.props.id==='li-recipe-market'||row.props.id==='li-recipe-installed').length,0);
+  tab(view,'li-recipe-weights');
+  assert.equal(elements(view(),row=>row.props['data-recipe-action']==='preview'||row.props['data-recipe-export']).length,0);
+  select('associate','z');
+  api.handlers.set('/recipe-studio',body=>{
+    const studio=api.data.recipeStudio;
+    if(body.action==='associate') {studio.weights[0].modelId='z';studio.models=[{id:'z',title:'Other',weightIds:['w2','w']}];}
+    return reply({ok:true});
+  });
+  assert.equal(await action('associate'),true);
+  assert.equal(await action('separate'),true);
+  assert.deepEqual(calls(),[{action:'associate',weightId:'w',targetModelId:'z',token:'token-1'},
+    {action:'separate',weightId:'w',token:'token-1'}]);
+  select('weight','w2');assert.ok(by('deployment','tp2'));
+  select('weight','w');by('config',id).props.onClick();assert.ok(unique(view(),'data-model-detail',id));
+});
+
+test('recipe studio: localized empty states, origins, blocked backends, shortcuts, and no implicit online actions',async t=>{
+  const {api,controller,view,action,calls,by}=await recipeWorkspace(t,(studio,data)=>{
+    data.settings.hiddenBackends=['llamacpp'];
+    studio.sources.push({id:'local-a',label:'Test'});
+  });
+  const english=JSON.parse(await readFile(new URL('../lib/locale-en.json',import.meta.url),'utf8'));
+  api.handlers.set('/locale/en',()=>reply(english));await controller.setLanguage('en');
+  const controls = strings(view());
+  assert.match(controls,/My models.*Weights.*Recipe market.*Installed/);
+  assert.equal(elements(view(),row=>row.props['data-recipe-open']).length,0);
+  const market=tab(view,'li-recipe-market');
+  assert.match(strings(market),/Backend hidden/);
+  assert.match(strings(market),/Offline · Test/);
+  assert.equal(elements(market,row=>row.props['data-recipe-action']==='preview').length,0);
+  assert.equal(by('key','download').props.tabIndex,-1);
+  by('key','local').props.onKeyDown({key:'ArrowDown',preventDefault(){},currentTarget:{}});
+  assert.equal(by('key','download').props.tabIndex,0);
+  assert.equal(by('key','local').props.tabIndex,-1);
+  assert.ok(unique(view(),'id',by('key','download').props['aria-controls']));
+  await action('sources');
+  assert.match(strings(view()),/GitHub Raw over HTTPS only/);
+  assert.match(strings(tab(view,'li-recipe-installed')),/No instances created/);
+  api.data.recipeStudio.models=[];api.data.recipeStudio.weights=[];await controller.refresh(true);
+  assert.match(strings(tab(view,'li-recipe-weights')),/No weights yet/);
+  tab(view,'li-recipe-market');by('key','download').props.onClick();
+  assert.match(strings(view()),/No matching weights found locally/);
+  assert.deepEqual(calls(),[]);
+});
+
+test('recipe studio: reviewed copies default to manual after a fresh load and never override explicit preferences', async t=>{
+  const {api,controller,id,view,action,by}=await recipeWorkspace(t,(studio,data,id)=>{
+    const source=data.models.find(row=>row.id===id);
+    Object.assign(source,{launchAuto:true,recipeManualDefault:true,launchPreference:{identity:'existing',revision:'r1',last:null,default:null}});
+    data.settings.pinnedModelIds=[id];
+  });
+  const mode=()=>unique(view(),'data-preset-switch',id).props.value;
+  assert.equal(mode(),'manual');
+  const model=api.data.models.find(row=>row.id===id);
+  model.launchPreference.last={mode:'auto'};
+  await controller.refresh(true);assert.equal(mode(),'auto');
+  model.launchPreference.default={mode:'preset',...model.launchPresets[0]};
+  await controller.refresh(true);assert.equal(mode(),'preset:Work');
+  by('open',id).props.onClick();
+  assert.equal(await action('preview'),true);
+  assert.equal(await action('apply'),true);
+  assert.equal(controller.getSnapshot().presetChoices['model:copy'].choice.mode,'manual');
+  assert.equal(unique(view(),'data-preset-switch','copy').props.value,'manual');
+  assert.equal(api.calls.some(row=>row.path==='/launch/preferences'||row.path==='/start'),false);
+});
+
+test('recipe studio: market-to-weights keeps the selected file, runtime and preset; a pinned download can be checked again separately',async t=>{
+  const {api,controller,view,by,action,select,calls,remote}=await recipeWorkspace(t,(studio,data)=>{
+    studio.weights[0].locations.push({nodeId:'local',path:'/fixture/other.gguf',entryId:'other-entry',modelIds:[],complete:true});
+    studio.weights[0].recipeKeys.push('download');
+    data.runtimes.push({...data.runtimes[0],id:'other-engine',name:'Other build'});
+  });
+  tab(view,'li-recipe-market');
+  by('key','local').props.onClick();
+  assert.equal(elements(view(),row=>row.props['data-recipe-action']==='recheck').length,0);
+  select('target','entry:other-entry');select('runtime','other-engine');select('preset','small');
+  by('weight','w').props.onClick();
+  assert.deepEqual(['target','runtime','preset'].map(field=>by('field',field).props.value),['entry:other-entry','other-engine','small']);
+  tab(view,'li-recipe-market');by('key','download').props.onClick();
+  await action('recheck');
+  assert.match(strings(view()),/本机文件已丢失或移位/);
+  assert.equal(elements(view(),row=>row.props['data-recipe-action']==='preview').length,0);
+  assert.deepEqual(calls(),[]);
+  api.handlers.set('/recipe-studio',()=>reply({plan:{id:'recheck',repo:remote.repo,revision:remote.revision,
+    expiresAt:api.runtime.now()+60000,files:[{path:remote.filename,size:1024}],filesTotal:1,bytesTotal:1024}}));
+  assert.equal(await action('download'),true);
+  assert.match(strings(view()),/开始下载/);
+  assert.equal(elements(view(),row=>row.props['data-recipe-action']==='apply').length,0);
+  element(view(),row=>row.type==='button'&&strings(row).includes('返回部署')).props.onClick();
+  assert.ok(by('action','preview'));
+  assert.equal(controller.getSnapshot().recipeTask.plan,undefined);
+  assert.equal(calls().length,1);
+});
+
+test('recipe studio: a late mutation failure survives navigation and refresh until dismissed',async t=>{
+  const {controller,api,action,view}=await recipeWorkspace(t);
+  tab(view,'li-recipe-weights');
+  assert.equal(await action('preview'),true);
+  let finish;
+  api.handlers.set('/recipe-studio',()=>new Promise(resolve=>{finish=()=>resolve(reply({error:{message:'Not created'}},409));}));
+  const pending=action('apply');
+  controller.navigate('settings','workspace');finish();
+  assert.equal(await pending,false);
+  assert.equal(controller.getSnapshot().view.tab,'settings');
+  assert.equal(controller.getSnapshot().actionError,'Not created');
+  await controller.refresh(true);assert.match(strings(view()),/Not created/);
+  controller.dismiss();assert.doesNotMatch(strings(view()),/Not created/);
+});
+
+test('recipe studio: a catalog outage is local to the library and retry restores the browser without side effects',async t=>{
+  const {api,controller,view,by,id,calls}=await recipeWorkspace(t);
+  const saved=api.data.recipeStudio;delete api.data.recipeStudio;
+  api.data.recipeStudioError='Inventory temporarily unavailable';await controller.refresh(true);
+  assert.match(strings(view()),/Inventory temporarily unavailable/);
+  assert.ok(unique(view(),'data-model-id',id));
+  assert.equal(elements(view(),row=>row.props.id==='li-recipe-market').length,0);
+  api.data.recipeStudio=saved;delete api.data.recipeStudioError;
+  assert.equal(await by('retry',true).props.onClick(),true);
+  assert.ok(tab(view,'li-recipe-market'));
+  assert.deepEqual(calls(),[]);
+});
+
+test('shared catalog expands complete parameter metadata, runtime variants and local resources before editing',async t=>{
+  const original = localinferFixture();
+  for (const row of original.backends) row.parameters = original.schemas[row.id];
+  for (const [index,model] of original.models.entries()) {
+    model.schema = index < 2 ? original.schema.slice(index) : original.schemas[model.engineType];
+    model.defaults = {threads:index < 2 ? 4 : 5};
+    model.resolvedRuntime = {id:'runtime',flags:['threads',...(index ? [] : ['future'])]};
+    model.engramChoices = [{path:'path-'+(index%2)}];
+  }
+  const local = {pool:'shared',models:[{id:'qwen'}]};
+  original.resources = {...local,byNode:{local},rpcPlans:{}};
+  const compact = compactCatalog(original,{lazy:true});
+  assert.equal(compact.schema,undefined); assert.equal(compact.sharedCatalog.resolvedRuntime.length,2);
+  assert.equal(compact.resources.pool,undefined);
+  const {controller,api} = setup(compact); t.after(()=>controller.dispose());
+  assert.equal(await controller.refresh(),true);
+  const {data} = controller.getSnapshot();
+  for (const key of ['schema','schemas','backends','resources']) assert.deepEqual(json(data[key]),original[key]);
+  for (const [i,row] of data.models.entries()) for(const key of ['schema','resolvedRuntime','engramChoices','defaults']) {
+    assert.deepEqual(json(row[key]),original.models[i][key]);
+    assert.equal(row[key+'Index'],undefined);
+  }
+  controller.edit('qwen',{port:'22333'});
+  assert.equal(await controller.refresh(true),true);
+  const prior = controller.getSnapshot();
+  assert.equal(prior.drafts.qwen.value.port,'22333');
+  api.data.models[0].resolvedRuntimeIndex=99;
+  assert.equal(await controller.refresh(true),false);
+  assert.equal(controller.getSnapshot().data,prior.data);
+  assert.equal(controller.getSnapshot().drafts.qwen,prior.drafts.qwen);
+});
+
+async function verificationWorkspace(t) {
+  const work = await recipeWorkspace(t,(_,data)=>{ data.studioLive={features:{recipeChecks:true},instance:'host-1',versions:{}}; });
+  const {api,view,plan} = work;
+  const task = {id:'digest-1',status:'running',bytesDone:50,bytesTotal:100};
+  const respond = body => {
+    if (body.action==='preview-start') return reply({task:{id:task.id,status:'preparing'}});
+    assert.equal(body.action,'preview-task'); assert.equal(body.taskId,task.id); assert.equal(body.token,'token-1');
+    if (body.command==='pause') task.status='paused';
+    if (body.command==='resume') task.status='running';
+    if (body.command==='cancel') task.status='cancelled';
+    return reply({task,...(task.status==='completed'?{plan}:{})});
+  };
+  api.handlers.set('/recipe-studio',respond);
+  tab(view,'li-recipe-weights');
+  return {...work,task,respond};
+}
+
+test('background preview: progress, pause and resume, one-use confirmation and no automatic start',async t=>{
+  const {view,action,calls,api,task,by,controller} = await verificationWorkspace(t);
+  const pending = action('preview');await flush();
+  assert.match(strings(view()),/50%/);
+  const pause = by('check','pause').props.onClick;
+  assert.equal(pause(),true); assert.equal(pause(),false); await flush();
+  assert.match(strings(view()),/已暂停/);
+  assert.equal(by('check','resume').props.onClick(),true); await flush();
+  task.status='completed'; task.bytesDone=100;
+  const timer = [...api.timers.values()].find(row=>row.delay===900);
+  timer.callback();
+  assert.equal(await pending,true);
+  assert.equal(controller.getSnapshot().recipeCheck,null);
+  assert.match(strings(view()),/Check placement/);
+  assert.equal(pause(),false);
+  assert.deepEqual(calls().map(row=>row.command || row.action),['preview-start','status','pause','resume','status']);
+  assert(!api.calls.some(row=>['/start','/stop','/models'].includes(row.path)));
+});
+
+test('background preview: transitions never move cancel into the pause/resume slot', async t=>{
+  const {api,view,action,by,task,respond}=await verificationWorkspace(t);
+  api.handlers.set('/recipe-studio',body=>{
+    if (['pause','resume'].includes(body.command)) {
+      task.status=body.command==='pause'?'pausing':'resuming';return reply({task});
+    }
+    return respond(body);
+  });
+  const pending=action('preview');await flush();
+  for (const [command,next] of [['pause','paused'],['resume','running']]) {
+    by('check',command).props.onClick();await flush();
+    const controls=elements(view(),row=>row.props['data-recipe-check']);
+    assert.deepEqual(controls.map(row=>row.props['data-recipe-check']),[command,'cancel']);
+    assert(controls[0].props.disabled && !controls[1].props.disabled);
+    assert.equal(controls[0].props.onClick(),false);
+    task.status=next;[...api.timers.values()].findLast(row=>row.delay===200).callback();await flush();
+  }
+  by('check','cancel').props.onClick();assert.equal(await pending,false);
+});
+
+test('background preview: explicit cancel, stale catalog, navigation and late start all retire their handles',async t=>{
+  for (const mode of ['cancel','catalog','navigate','late','dispose']) {
+    const {api,controller,view,by,action,calls,respond} = await verificationWorkspace(t);
+    let finish;
+    if (mode==='late') api.handlers.set('/recipe-studio',body=>body.action==='preview-start' ? new Promise(resolve=>{finish=()=>resolve(respond(body))}) : respond(body));
+    const pending = action('preview'); await flush();
+    if (mode==='cancel') by('check','cancel').props.onClick();
+    else if(mode==='catalog') {api.data.recipeStudio.token='token-2';await controller.refresh(true);}
+    else if(mode==='dispose') controller.dispose();
+    else {controller.navigate('settings','workspace');finish?.();}
+    assert.equal(await pending,false,mode);
+    await flush();
+    assert.equal(calls().filter(row=>row.command==='cancel').length,1,mode);
+    assert(!calls().some(row=>row.action==='apply'));
+    if(mode==='cancel') assert.match(strings(view()),/已取消预览/);
+    if(mode!=='dispose') assert(!controller.getSnapshot().recipeTask?.pending,mode);
+  }
+});
+
+test('only the last Studio unmount retires paused previews and late-start leases, leaving remount interactive', async t=>{
+  for (const late of [false,true]) {
+    const {controller,api,action,by,calls,respond} = await verificationWorkspace(t);
+    const first=controller.watchStudio(),last=controller.watchStudio();
+    let finish;
+    if (late) api.handlers.set('/recipe-studio',body=>body.action==='preview-start' ? new Promise(resolve=>{finish=()=>resolve(respond(body))}) : respond(body));
+    const pending=action('preview');await flush();
+    if (!late) { by('check','pause').props.onClick();await flush(); }
+    first();first();
+    assert(controller.getSnapshot().recipeTask.pending);
+    assert(!calls().some(row=>row.command==='cancel'));
+    last();
+    assert(!controller.getSnapshot().recipeTask?.pending);
+    const close=controller.watchStudio();
+    finish?.();assert.equal(await pending,false);await flush();
+    assert.equal(calls().filter(row=>row.command==='cancel').length,1);
+    assert(!by('action','preview').props.disabled);
+    close();
+  }
+});
+
+// Feed the same RC1 fixture through the lazy wire format. Run only the read
+// effect, not unrelated panel watchers, just as in the watcher tests above.
+async function lazyCatalog(t, prepare) {
+  const {api:{data}, id} = await recipeWorkspace(t, prepare);
+  const full = data.recipeStudio;
+  const studio = {...full, matchSets:[]};
+  studio.weights = full.weights.map(({recipeKeys, ...weight}) => {
+    const indices = recipeKeys.map(key => full.recipes.findIndex(recipe => recipe.key === key));
+    let matchSet = studio.matchSets.findIndex(set => JSON.stringify(set) === JSON.stringify(indices));
+    if (matchSet === -1) matchSet = studio.matchSets.push(indices) - 1;
+    return {...weight, matchSet};
+  });
+  const summary = {lazy:true, token:full.token, revision:full.revision, enabled:full.enabled,
+    counts:{weights:full.weights.length, models:full.models.length, recipes:full.recipes.length, installed:full.installed.length,
+      updates:full.installed.filter(row => row.updateKey).length},
+    shortcuts:full.weights.flatMap(row => row.modelIds.map(id => [id, row.id, !!row.recipeKeys.length && full.enabled && !row.deploymentIds?.length]))};
+  const library = {entries:[{id:'single',name:'Local GGUF',path:'/fixture/a.gguf',kind:'main',available:true,profileIds:[id]},
+    {id:'remote',name:'RPC only',path:'/fixture/r.gguf',deploymentId:'group'}], files:[]};
+  const {controller, api, render, React, exports} = setup({...data, studioLive:{instance:'fixture-A'}, recipeStudio:summary,
+    library:{lazy:true, token:'lib-1', count:1}});
+  t.after(() => controller.dispose());
+  React.useEffect = effect => { if (React.componentName === 'CatalogDetailNotice') effect(); };
+  const view = () => render(React.createElement(exports.Studio, {controller}));
+  api.handlers.set('/recipe-studio', () => reply({studio}));
+  api.handlers.set('/library', () => reply({token:api.data.library.token, library, scanning:false}));
+  await controller.refresh();
+  return {api,controller,id,full,studio,library,view,reads:path => api.calls.filter(call => call.path === path)};
+}
+
+test('lazy catalog: only summaries on model cards, shared matches, pinned manual settings and in-place choices survive refresh', async t => {
+  const {controller, api, view, reads, id, full, studio} = await lazyCatalog(t, (studio,data,id) => {
+    const model = data.models.find(row => row.id === id);
+    Object.assign(model,{launchAuto:true,recipeManualDefault:true,launchPreference:{identity:'existing',revision:'r1',last:null,default:null}});
+    data.settings.pinnedModelIds = [id];
+    studio.weights[0].recipeKeys.push('download');
+    studio.weights.push({...studio.weights[0],id:'w2',modelIds:[]});
+    studio.models[0].weightIds.push('w2');
+    studio.installed = [{modelId:id, updateKey:'local'}];
+  });
+  const header = reads('/status')[0].headers;
+  assert.equal(header['X-LocalInfer-Lazy'],'1'); assert.equal(header['X-LocalInfer-View'],'compact');
+  assert.match(strings(unique(view(),'id','li-recipe-weights')),/权重管理 · 2/);
+  assert.match(strings(unique(view(),'id','li-recipe-installed')),/1 可更新/);
+  assert.match(strings(unique(view(),'data-library-open','files')),/全部文件 1/);
+  assert.equal(unique(view(),'data-preset-switch',id).props.value,'manual');
+  openCard(view,id); assert.ok(unique(view(),'data-model-detail',id));
+  controller.edit(id,{port:'22551'}); backToLibrary(view);
+  assert.deepEqual(api.calls.map(row => row.path),['/status']);
+  unique(view(),'data-recipe-open',id).props.onClick();
+  assert.match(strings(view()),/正在读取权重与配方/);
+  view(); view();
+  assert.deepEqual(reads('/recipe-studio').map(row => row.body),[{action:'detail',token:'token-1'}]);
+  await flush();
+  const loaded = controller.getSnapshot().data.recipeStudio;
+  assert.deepEqual(json(loaded),full);
+  assert.equal(loaded.weights[0].recipeKeys,loaded.weights[1].recipeKeys);
+  const preset = () => unique(view(),'data-recipe-field','preset');
+  preset().props.onChange({target:{value:'small'}});
+  await controller.refresh(true);
+  assert.equal(controller.getSnapshot().data.recipeStudio,loaded);
+  assert.equal(preset().props.value,'small'); assert.equal(reads('/recipe-studio').length,1);
+  api.data.recipeStudio.token = studio.token = 'token-2';
+  await controller.refresh(true); assert.match(strings(view()),/正在读取权重与配方/);
+  await flush(); assert.equal(preset().props.value,'small');
+  assert.equal(controller.getSnapshot().drafts[id].value.port,'22551');
+  unique(view(),'data-recipe-config',id).props.onClick();
+  assert.ok(unique(view(),'data-model-detail',id));
+  assert.deepEqual(reads('/recipe-studio').map(row => row.body.action),['detail','detail']);
+  assert.equal(reads('/library').length,0);
+});
+
+test('lazy catalog: late detail never rolls back a host, revision, token, or legacy full response', async t => {
+  const {api,controller,view,studio,full,reads} = await lazyCatalog(t);
+  const finishes = [];
+  api.handlers.set('/recipe-studio', () => new Promise(resolve => finishes.push(name => resolve(reply({studio:{...studio,warning:name}})))));
+  tab(view,'li-recipe-market');
+  await controller.refresh(true); view();
+  assert.equal(finishes.length,1,'same-token polling joins the existing read');
+  for (const change of [() => { api.data.studioLive.instance = 'fixture-B'; }, () => { api.data.revision++; },
+    () => { api.data.recipeStudio.token = 'changed'; }, () => { api.data.recipeStudio.token = studio.token; }]) {
+    change(); await controller.refresh(true); view();
+  }
+  assert.equal(finishes.length,5);
+  assert.ok(reads('/recipe-studio').slice(0,4).every(call => call.signal.aborted));
+  finishes.pop()('current result'); await flush();
+  for (const finish of finishes) finish('stale result');
+  await flush(); assert.equal(controller.getSnapshot().data.recipeStudio.warning,'current result');
+  api.data.recipeStudio.token = 'last'; await controller.refresh(); view();
+  api.data.recipeStudio = full; await controller.refresh();
+  finishes.pop()('replaced result'); await flush(); view();
+  assert.deepEqual(json(controller.getSnapshot().data.recipeStudio),full);
+  assert.equal(reads('/recipe-studio').length,6);
+});
+
+test('lazy catalog: invalid match indexes and failed reads are local and retryable without leaking into an empty state', async t => {
+  const {api,controller,view,studio,id,reads} = await lazyCatalog(t);
+  const read = api.handlers.get('/recipe-studio');
+  api.handlers.set('/recipe-studio', () => reply({studio:{...studio,matchSets:[[studio.recipes.length]]}}));
+  tab(view,'li-recipe-weights'); await flush();
+  assert.match(strings(view()),/无法读取权重与配方/);
+  assert.doesNotMatch(strings(view()),/还没有权重|暂无匹配配方/);
+  assert.equal(controller.getSnapshot().error,'');
+  await controller.refresh(); view(); assert.equal(reads('/recipe-studio').length,1);
+  const retry = () => unique(view(),'data-catalog-retry','recipeStudio').props.onClick();
+  api.handlers.set('/recipe-studio', () => reply({error:{message:'Changed'}},409));
+  await retry(); assert.match(strings(view()),/Changed/);
+  api.data.recipeStudio.token = studio.token = 'later';
+  api.handlers.set('/recipe-studio',read);
+  await retry(); view(); await flush();
+  assert.ok(unique(view(),'data-recipe-config',id));
+  assert.equal(reads('/recipe-studio').at(-1).body.token,'later');
+  assert.equal(reads('/library').length,0);
+});
+
+test('lazy catalog: files load independently on demand, reject mismatched tokens, and retain single-node filtering', async t => {
+  const {api,controller,library,view,reads} = await lazyCatalog(t);
+  const read = api.handlers.get('/library');
+  api.handlers.set('/library', () => reply({token:'outdated',library}));
+  tab(view,'li-recipe-installed'); await flush();
+  assert.equal(reads('/library').length,0);
+  const studio = controller.getSnapshot().data.recipeStudio;
+  controller.navigate('parameters','files');
+  assert.match(strings(view()),/正在读取文件库/); view(); await flush();
+  assert.match(strings(view()),/目录已变化/); assert.doesNotMatch(strings(view()),/尚未扫描文件库|Local GGUF/);
+  assert.equal(reads('/library').length,1); assert.equal(reads('/library')[0].method,'GET');
+  api.handlers.set('/library',read);
+  await unique(view(),'data-catalog-retry','library').props.onClick();
+  assert.match(strings(view()),/Local GGUF/); assert.doesNotMatch(strings(view()),/RPC only/);
+  await controller.refresh(); view();
+  assert.equal(reads('/library').length,2); assert.equal(controller.getSnapshot().data.recipeStudio,studio);
+  api.data.library.token = 'new'; await controller.refresh();
+  assert.doesNotMatch(strings(view()),/Local GGUF/); await flush();
+  assert.equal(reads('/library').length,3); assert.equal(reads('/recipe-studio').length,1);
+});
+
+test('lazy catalog: completed importable downloads may read matches, never auto-deploy or hide manual import', async t => {
+  const {api,controller,view,reads} = await lazyCatalog(t);
+  controller.navigate('parameters','downloads');
+  const jobs = [{id:'new',status:'downloading',repo:'test'}, {id:'none',status:'completed',importPaths:[]}];
+  api.handlers.set('/model-downloads', () => reply({jobs}));
+  const stop = controller.watchModelDownloads(); t.after(stop);
+  await flush(); view(); assert.equal(reads('/recipe-studio').length,0);
+  Object.assign(jobs[0],{status:'completed',importPaths:['/fixture/model.gguf']});
+  await controller.refreshModelDownloads(); await flush();
+  assert.match(strings(view()),/导入模型/); await flush();
+  unique(view(),'data-recipe-download','new').props.onClick();
+  assert.equal(unique(view(),'data-recipe-field','weight').props.value,'w');
+  assert.deepEqual(api.calls.filter(row => row.method === 'POST').map(row => row.body),[{action:'detail',token:'token-1'}]);
+});
+
+test('lazy catalog: disabling recipes still loads core weights and leaves their full parameter editor accessible', async t => {
+  const {api,view,id,reads} = await lazyCatalog(t, studio => {
+    studio.enabled = false; studio.recipes = []; studio.sources = []; studio.weights[0].recipeKeys = [];
+  });
+  assert.equal(elements(view(),row => row.props.id === 'li-recipe-market').length,0);
+  const open = unique(view(),'data-recipe-open',id);
+  assert.equal(strings(open),'权重'); open.props.onClick(); view(); await flush();
+  assert.equal(elements(view(),row => row.props['data-recipe-action'] === 'preview').length,0);
+  unique(view(),'data-recipe-config',id).props.onClick(); assert.ok(unique(view(),'data-model-detail',id));
+  assert.equal(reads('/recipe-studio').length,1);
+  assert.equal(api.calls.some(row => row.path === '/start' || row.path === '/configure'),false);
+});
+
+test('lazy catalog: same-token warnings update during and after a read without reloading detail', async t => {
+  const {api,controller,studio,view,reads} = await lazyCatalog(t);
+  let finish;
+  api.handlers.set('/recipe-studio', () => new Promise(resolve => { finish = resolve; }));
+  tab(view,'li-recipe-weights');
+  api.data.recipeStudio.warning = 'Check inventory';
+  await controller.refresh(); view(); finish(reply({studio})); await flush();
+  assert.match(strings(view()),/Check inventory/);
+  const weights = controller.getSnapshot().data.recipeStudio.weights;
+  delete api.data.recipeStudio.warning; await controller.refresh();
+  assert.doesNotMatch(strings(view()),/Check inventory/);
+  assert.equal(controller.getSnapshot().data.recipeStudio.weights,weights);
+  assert.equal(reads('/recipe-studio').length,1);
+});
+
+test('lazy catalog: a registered scan takes precedence over an earlier library request before status catches up', async t => {
+  const {api,controller,library,view,reads} = await lazyCatalog(t);
+  let finishRead, finishStatus;
+  api.handlers.set('/library', () => new Promise(resolve => { finishRead = resolve; }));
+  api.handlers.set('/status', () => new Promise(resolve => { finishStatus = resolve; }));
+  api.handlers.set('/scan', () => reply({register:true,library:{entries:[...library.entries,
+    {id:'scan',name:'Scanned',path:'/fixture/scan.gguf',kind:'main',available:true}], files:[]}}));
+  controller.navigate('parameters','files'); view();
+  const scan = controller.scan(); await flush();
+  finishRead(reply({library,token:'lib-1'})); await flush();
+  assert.match(strings(view()),/Scanned/);
+  controller.navigate('parameters','models');
+  assert.match(strings(unique(view(),'data-library-open','files')),/全部文件 2/);
+  api.data.library = {lazy:true,token:'lib-2',count:2}; finishStatus(reply(api.data)); await scan;
+  view(); assert.equal(reads('/library').length,1);
+});
+
+test('lazy catalog: acknowledged edits invalidate cached matches while a jobs host defers its status refresh', async t => {
+  const {api,controller,studio,view,id,reads} = await lazyCatalog(t);
+  api.data.studioLive.features = {jobs:true}; await controller.refresh();
+  tab(view,'li-recipe-weights'); await flush();
+  assert.ok(unique(view(),'data-recipe-config',id));
+  api.handlers.set('/configure', ({id,patch}) => {
+    Object.assign(api.data.models.find(model => model.id === id),patch);
+    studio.revision = api.data.recipeStudio.revision = ++api.data.revision;
+    studio.token = api.data.recipeStudio.token = 'saved';
+    return reply({ok:true,revision:api.data.revision});
+  });
+  controller.edit(id,{port:'22555'});
+  assert.equal(await controller.save(id),true);
+  assert.equal(controller.getSnapshot().data.revision,13);
+  assert.match(strings(view()),/正在读取权重与配方/); await flush(); view(); await flush();
+  assert.ok(unique(view(),'data-recipe-config',id));
+  assert.deepEqual(reads('/recipe-studio').map(row => row.body.token),['token-1','saved']);
+});
+
+const windowPager = (tree, name) => unique(tree, 'data-list-pager', name);
+const windowButton = (tree, name, action) => unique(windowPager(tree, name), 'data-list-page', action);
+
+test('library windows: whole-list filters, independent pins, scroll, return focus target and review survive paging', async t => {
+  const data = localinferFixture(), template = data.models.find(row => row.engineType === 'llamacpp');
+  data.models = Array.from({length:215}, (_, i) => ({...template, id:`m${i}`, name:`Model ${i}`, totalBytes:i + 1, port:9100 + i}));
+  data.models.at(-1).launchPresets = [{name:'FAST', updatedAt:'2026-12-18T02:03:04.000Z'}];
+  data.settings.pinnedModelIds = data.models.slice(0,100).map(row => row.id).reverse();
+  const {controller, api, React, exports, render} = setup(data);
+  t.after(() => controller.dispose()); await controller.refresh();
+  let mount = 'home';
+  const view = () => render(React.createElement(exports.Studio, {controller}), mount);
+  const grid = (name = 'catalog') => unique(view(), 'id', `localinfer-${name}-grid`);
+  const ids = name => elements(grid(name), n => n.props['data-model-id']).map(n => n.props['data-model-id']);
+  const click = (name, action) => windowButton(view(), name, action).props.onClick();
+  assert.equal(ids().length, 48); assert.equal(ids('pinned').length, 48);
+  assert.equal(ids('pinned')[0], 'm99'); assert.equal(ids()[0], 'm100');
+  assert.match(strings(windowPager(view(),'catalog')), /115/);
+  const shelf = {scrollTop:0}; grid('pinned').props.ref(shelf); shelf.scrollTop = 98;
+  grid('pinned').props.onScroll({currentTarget:shelf});
+  const all = ids(); click('catalog','next'); all.push(...ids()); click('catalog','next'); all.push(...ids());
+  assert.deepEqual(all, data.models.slice(100).map(row => row.id)); assert.equal(shelf.scrollTop, 98);
+  const catalog = {scrollTop:176}; grid().props.onScroll({currentTarget:catalog});
+  windowPager(view(), 'pinned').props.onKeyDown({key:'End',preventDefault(){}});
+  assert.equal(shelf.scrollTop, 0); assert.deepEqual(ids('pinned'), ['m3','m2','m1','m0']);
+  mount = 'restored'; grid().props.ref(catalog); assert.equal(catalog.scrollTop, 176);
+  assert.equal(ids().at(-1), 'm214'); assert.equal(ids('pinned').at(-1), 'm0');
+  controller.edit('m214', {port:'9555'});
+  await unique(grid(), 'data-preset-switch', 'm214').props.onChange({target:{value:'FAST'}});
+  const card = () => unique(grid(), 'data-model-id', 'm214');
+  assert.equal(await unique(card(), 'data-model-quick-action', 'start').props.onClick(), false);
+  assert.equal(windowButton(view(),'catalog','prev').props.disabled, true);
+  click('catalog','prev'); assert.ok(unique(card(), 'data-preset-start-confirm', 'm214'));
+  controller.cancelPresetReview();
+  unique(grid(),'id','localinfer-card-catalog-m214').props.onClick();
+  api.data.models.at(-1).name = 'Model 0'; await controller.refresh(true);
+  backToLibrary(view); mount = 'returned';
+  assert.ok(unique(grid(),'id','localinfer-card-catalog-m214'));
+  click('catalog','last'); const selected=ids();
+  assert(!selected.includes('m214'));
+  mount='same-navigation';assert.deepEqual(ids(),selected);
+  unique(view(),'aria-label','搜索模型库').props.onChange({target:{value:'Model 198'}});
+  assert.deepEqual(ids(),['m198']);
+  unique(view(),'aria-label','搜索模型库').props.onChange({target:{value:''}});
+  assert.equal(ids('pinned')[0], 'm99');
+  unique(view(),'data-model-filter','sort').props.onChange({target:{value:'size'}});
+  assert.equal(ids()[0], 'm214');
+  assert.ok(!api.calls.some(row => row.method === 'POST'));
+});
+
+test('library windows: scanned entries and raw files remain separately reachable and clamp on refresh', async t => {
+  const data = catalogFixture(), template = data.library.entries[0];
+  data.library.entries = Array.from({length:151}, (_, i) => ({...template, id:`e${i}`, name:`Scan ${i}`, path:`/scan/${i}.gguf`,
+    profileIds:i === 150 ? ['gguf-0'] : [], totalBytes:i, kind:i === 149 ? 'draft' : 'main'}));
+  data.library.files = data.library.entries.map((row, i) => ({path:`/raw/${i}`, bytes:i}));
+  const {controller, api, React, exports, render} = setup(data);
+  t.after(() => controller.dispose()); await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, {controller}));
+  const list = () => unique(view(), 'className', 'ninfer-library-list');
+  unique(view(), 'data-library-open', 'files').props.onClick();
+  assert.equal(elements(list(), row => row.props.className === 'ninfer-library-entry').length, 48);
+  assert.doesNotMatch(strings(view()), /\/raw\//);
+  const scroll = {scrollTop:0}; list().props.ref(scroll); scroll.scrollTop = 180;
+  windowButton(view(),'files','last').props.onClick(); assert.equal(scroll.scrollTop, 0);
+  assert.match(strings(list()), /Scan 150/); assert.ok(unique(list(),'id','localinfer-card-catalog-gguf-0'));
+  element(view(), row => row.type === 'details' && strings(row.props.children[0]).startsWith('原始文件明细')).props.onToggle({currentTarget:{open:true}});
+  const raw = () => unique(view(), 'className', 'ninfer-library-raw');
+  assert.equal(raw().props.children.length, 64);
+  windowButton(view(),'raw','last').props.onClick(); assert.match(strings(raw()), /\/raw\/150/);
+  assert.match(strings(list()), /Scan 150/);
+  unique(view(),'aria-label','筛选模型库文件类型').props.onChange({target:{value:'draft'}});
+  assert.match(strings(list()), /Scan 149/); assert.doesNotMatch(strings(list()), /Scan 150/);
+  unique(view(),'aria-label','筛选模型库文件类型').props.onChange({target:{value:'all'}});
+  assert.match(strings(list()), /Scan 0/);
+  unique(view(),'data-model-filter','sort').props.onChange({target:{value:'size'}});
+  assert.match(strings(list()), /Scan 150/);
+  windowButton(view(),'files','last').props.onClick();
+  api.data.library.entries.length = 3; api.data.library.files.length = 2;
+  await controller.refresh(true);
+  assert.equal(list().props.children.length, 3); assert.equal(raw().props.children.length, 2);
+  assert.equal(elements(view(), row => row.props['data-list-pager']).length, 0);
+});
+
+test('file details returning after a lazy read locate the edited profile on its new page only until explicit paging', async t=>{
+  const {controller,api,view,library,id}=await lazyCatalog(t);
+  library.entries=Array.from({length:100},(_,i)=>({...library.entries[0],name:`Scan ${i}`,path:`/scan/${i}.gguf`,id:`scan-${i}`,profileIds:i===0?[id]:[]}));
+  unique(view(),'data-library-open','files').props.onClick();view();await flush();
+  const open=()=>unique(view(),'id','localinfer-card-catalog-'+id);
+  open().props.onClick({preventDefault(){},stopPropagation(){}});
+  library.entries[0].name='Scan 120';api.data.library.token='new-library';await controller.refresh(true);
+  backToLibrary(view);view();await flush();
+  assert.ok(open());assert.match(strings(windowPager(view(),'files')),/3 \/ 3/);
+  windowButton(view(),'files','first').props.onClick();assert.match(strings(windowPager(view(),'files')),/1 \/ 3/);
+});
+
+test('recipe windows: 500 × 100 shared matches are indexed once; keyboard, weights and full DTO refresh stay in order', async t => {
+  const {view, by, controller, api, calls, select} = await recipeWorkspace(t, studio => {
+    const weight = studio.weights[0], recipe = studio.recipes[1];
+    studio.recipes = Array.from({length:100}, (_, i) => ({...recipe, key:`r${i}`, title:`Recipe ${i}`}));
+    const keys = studio.recipes.map(row => row.key);
+    studio.models = Array.from({length:500}, (_, i) => ({id:`m${i}`, title:`Group ${i}`, weightIds:[`w${i}`]}));
+    studio.weights = studio.models.map((row, i) => ({...weight, id:`w${i}`, modelId:row.id, recipeKeys:keys}));
+    studio.weights.push({...weight,id:'incomplete',complete:false,recipeKeys:keys}, {...weight,id:'deployed',deploymentIds:['tp'],recipeKeys:keys});
+  });
+  // A normal /status fixture round-trips JSON. Restore the shared array
+  // identity used by lazy detail expansion; instrument work, not wall time.
+  const detail = controller.getSnapshot().data.recipeStudio, keys = detail.weights[0].recipeKeys;
+  let traversals = 0, titles = 0;
+  keys[Symbol.iterator] = function () { traversals++; return Array.prototype.values.call(this); };
+  for (const row of detail.weights) row.recipeKeys = keys;
+  for (const group of detail.models) {
+    const name = group.title;
+    Object.defineProperty(group, 'title', {get() { titles++; return name; }});
+  }
+  tab(view, 'li-recipe-market');
+  assert.equal(elements(view(), row => row.props['data-recipe-key']).length, 24);
+  assert.equal(by('field', 'weight').props.children.length, 48);
+  assert.match(strings(by('key','r0')), /本机匹配 500/);
+  const move = (id, key, to) => {
+    let focused = 0;
+    by('key',id).props.onKeyDown({key,preventDefault(){}});
+    const next = by('key',to);
+    assert.equal(next.props.tabIndex, 0); next.props.ref({focus(){ focused++; }});
+    assert.equal(focused, 1);
+  };
+  by('key','r23').props.onClick(); move('r23','ArrowDown','r24'); move('r24','ArrowUp','r23');
+  move('r23','End','r99'); move('r99','ArrowRight','r0'); move('r0','ArrowLeft','r99');
+  windowButton(view(),'weights','last').props.onClick();
+  assert.equal(by('field','weight').props.value, 'w480'); assert.match(strings(by('field','weight')), /Group 499/);
+  select('weight','w499'); assert.ok(by('weight','w499'));
+  assert.equal(traversals, 1); assert.equal(titles, 500);
+  select('query','Recipe 45'); assert.equal(by('key','r45').props.tabIndex, 0);
+  assert.equal(by('field','weight').props.value, 'w0');
+  // Distinct arrays from an old host, with the same token: interleaved
+  // matches must retain weight order and exclude ineligible files.
+  api.data.recipeStudio.weights.forEach((row, i) => { row.recipeKeys = i % 2 ? ['r45'] : ['r0']; });
+  await controller.refresh(true);
+  assert.match(strings(by('key','r45')), /本机匹配 250/);
+  assert.deepEqual(by('field','weight').props.children.slice(0,3).map(row => row.props.value), ['w1','w3','w5']);
+  assert.deepEqual(calls(), []);
+});
+
+test('recipe windows: multi-instance targets preserve eligibility, first local path and distinct file origins', async t => {
+  const {view, by, api, controller, calls} = await recipeWorkspace(t, (studio, data, id) => {
+    const model = data.models.find(row => row.id === id), weight = studio.weights[0];
+    data.models.push({...model,id:'copy'}, {...model,id:'missing',available:false}, {...model,id:'multi',deploymentId:'d'});
+    weight.modelIds = ['copy','missing','multi','sglang-profile',id];
+    weight.locations.push({nodeId:'local', path:'/first', modelIds:['copy'], entryId:'scan'},
+      {nodeId:'local', path:'/second', modelIds:['copy'], entryId:'scan'}, {nodeId:'local', downloadId:'scan'},
+      {nodeId:'local',entryId:'bad',complete:false}, {nodeId:'remote',entryId:'remote'});
+  });
+  tab(view,'li-recipe-market');
+  const targets = () => by('field','target').props.children.map(row => row.props.value);
+  assert.deepEqual(targets(), ['model:copy','model:llamacpp-profile','entry:scan','download:scan']);
+  assert.match(strings(by('field','target')), /\/first/); assert.doesNotMatch(strings(by('field','target')), /\/second/);
+  api.data.models.find(row => row.id === 'copy').available = false; await controller.refresh(true);
+  assert.deepEqual(targets(), ['model:llamacpp-profile','entry:scan','download:scan']);
+  assert.deepEqual(calls(), []);
+});
+
+function testPresetFixture() {
+  const data = fixture(), model = data.models[0];
+  const first = { name: 'Quiet', updatedAt: '2026-12-18T06:00:00.000Z' };
+  const second = { name: 'Wide', updatedAt: '2026-12-18T06:01:00.000Z' };
+  data.studioLive = { instance: 'test-host' };
+  Object.assign(model, { status: 'running', startedAt: '2026-12-18T07:00:00.000Z', pid: 1234, trialRun:'loaded-1',
+    loadedModel: { id: model.id, artifactPath: model.artifactPath }, launchPresets: [first, second], activeLaunchPreset: first.name, activeLaunchMode: null,
+    launchPreference: { identity: 'private-binding', revision: 'r1', last: { mode: 'preset', ...second } } });
+  return data;
+}
+
+test('preset comparison uses manual tests of the running versions, bounded medians, not drafts, model metrics or decode rate', async t => {
+  const { controller, api, React, render, exports } = setup(testPresetFixture());
+  t.after(() => controller.dispose());
+  let elapsedMs = 12000;
+  api.handlers.set('/test', () => reply({ ok: true, trialRun:model.trialRun, text: 'private-output', reasoning: 'private-reasoning', metrics: {
+    promptTokens: 8, completionTokens: 40, elapsedMs, firstTokenMs: 80, finishReason: 'stop', route: 'dsh-native-provider',
+    model: 'qwen', provider: 'localinfer', tokensPerSecond: 111111, timings: { extra: 'private-metrics' } } }));
+  const model = api.data.models[0];
+  model.metrics = { promptTokens: 8, completionTokens: 40, elapsedMs: 4, finishReason: 'stop' };
+  await controller.refresh();
+  const view = () => render(React.createElement(exports.Studio, { controller }));
+  const panel = () => element(view(), node => node.props.className === 'li-test-compare');
+  const rows = () => elements(panel(), node => node.type === 'tr').slice(1).map(strings);
+  const prompt = value => element(view(), node => node.props.id === 'ninfer-prompt').props.onChange({ target: { value } });
+  const send = () => element(view(), node => node.type === 'button' && strings(node) === '发送测试').props.onClick();
+  openCard(view, 'qwen'); tab(view, 'li-detail-test');
+  assert.match(strings(panel()), /每个预设手动测试至少 3 次/);
+  assert.deepEqual(rows(), []);
+  prompt('  private-input  ');
+  await send();
+  assert.match(rows()[0], /^Quiet 1 /);
+  for (elapsedMs of [1040, 1010, 990, 1000, 960]) await send();
+  assert.deepEqual(rows(), ['Quiet 5 1,000 960–1,040 80 40']);
+  Object.assign(model, { status: 'stopped', activeLaunchPreset: null, loadedModel: null });
+  await controller.refresh(true);
+  Object.assign(model, { status: 'running', activeLaunchPreset: 'Wide', loadedModel: { id: model.id, artifactPath: model.artifactPath },
+    startedAt: '2026-12-18T07:01:00.000Z', pid: 4321, trialRun:'loaded-2' });
+  await controller.refresh(true);
+  for (elapsedMs of [780, 820]) await send();
+  assert.match(strings(panel()), /每个预设手动测试至少 3 次/);
+  assert.doesNotMatch(strings(panel()), /可复测「/);
+  elapsedMs = 800; await send();
+  assert.equal(rows()[1], 'Wide 3 800 780–820 80 50');
+  assert.match(strings(panel()), /可复测「Wide」.*「Quiet」低约 20%/);
+  assert.doesNotMatch(JSON.stringify(controller.getSnapshot().tests.qwen.comparison), /private-|\/models|Quiet|Wide|111111/);
+  assert.doesNotMatch(strings(panel()), /private-|111111/);
+  prompt('other draft'); assert.doesNotMatch(strings(panel()), /可复测「/);
+  prompt('private-input');
+  const english = JSON.parse(await readFile(new URL('../lib/locale-en.json', import.meta.url), 'utf8'));
+  api.handlers.set('/locale/en', () => reply(english));
+  await controller.setLanguage('en');
+  assert.match(strings(panel()), /retest “Wide”.*“Quiet”.*20% lower/);
+  assert.doesNotMatch(strings(panel()), /[\u4e00-\u9fff]/);
+  await controller.setLanguage('zh');
+  const clear = () => element(panel(), node => node.type === 'button' && strings(node) === '清空对照');
+  const stale = clear();
+  elapsedMs = 1300; await send(); stale.props.onClick();
+  assert.match(strings(panel()), /波动较大/);
+  clear().props.onClick();
+  assert.deepEqual(rows(), []); assert.equal(controller.getSnapshot().tests.qwen.result.text, 'private-output');
+  const posts = api.calls.filter(call => call.method === 'POST');
+  assert.equal(posts.length, 10);
+  for (const call of posts) {
+    assert.equal(call.path, '/test');
+    assert.deepEqual(call.body, { id: 'qwen', prompt: 'private-input', maxTokens: 128 });
+  }
+});
+
+test('preset comparison starts a new group on workload, route, version, host and binding changes', async t => {
+  const { controller, api } = setup(testPresetFixture());
+  t.after(() => controller.dispose());
+  const model = api.data.models[0], metrics = { promptTokens: 8, completionTokens: 40, elapsedMs: 250, finishReason: 'stop' };
+  api.handlers.set('/test', () => reply({ ok: true, trialRun:model.trialRun, text: 'answer', metrics }));
+  await controller.refresh();
+  let input = 'same', limit = 128;
+  const check = async count => {
+    await controller.test('qwen', input, limit);
+    const group = controller.getSnapshot().tests.qwen.comparison;
+    assert.equal(group.rows.length, 1); assert.equal(group.rows[0].samples.length, count);
+  };
+  await check(1); input = ' same '; await check(2);
+  input = 'different'; await check(1);
+  limit = 80; await check(1);
+  metrics.promptTokens++; await check(1);
+  metrics.completionTokens++; await check(1);
+  metrics.finishReason = 'length'; await check(1);
+  Object.assign(metrics, { route: 'dsh-native-provider', provider: 'localinfer', model: model.id });
+  await check(1); await check(2);
+  model.launchPresets[0].updatedAt = '2026-12-19T07:00:00.000Z'; await controller.refresh(true); await check(1);
+  api.data.studioLive.instance = 'another-host'; await controller.refresh(true); await check(1);
+  model.launchPreference.identity = 'another-binding'; await controller.refresh(true); await check(1);
+  model.artifactPath = model.loadedModel.artifactPath = '/models/other'; await controller.refresh(true); await check(1);
+});
+
+test('preset comparison excludes unconfirmed, stale, failed, cancelled and malformed tests without erasing comparable successes', async t => {
+  const { controller, api } = setup(testPresetFixture());
+  t.after(() => controller.dispose());
+  const model = api.data.models[0], metrics = { promptTokens: 8, completionTokens: 40, elapsedMs: 250, finishReason: 'stop' };
+  const run = () => controller.test('qwen', 'same', 128);
+  const count = () => controller.getSnapshot().tests.qwen.comparison.rows[0].samples.length;
+  const success = { ok: true, trialRun:model.trialRun, text: 'answer', metrics };
+  api.handlers.set('/test', () => reply(success));
+  await controller.refresh(); await run();
+  for (const trialRun of [undefined,'another-window']) {
+    api.handlers.set('/test', () => reply({...success,trialRun}));
+    assert.equal(await run(),true); assert.equal(count(),1);
+    assert.equal(controller.getSnapshot().tests.qwen.comparison.skipped,true);
+  }
+  api.handlers.set('/test', () => reply(success));
+  for (const patch of [{ activeLaunchPreset: null }, { activeLaunchMode: 'auto' }, { loadedModel: null },
+    { loadedModel: { ...model.loadedModel, processIdentity: { pid: 1233 } } },
+    { loadedModel: { ...model.loadedModel, artifactPath: '/different' } }, { launchPresets: [{ ...model.launchPresets[0], stale: true }] }]) {
+    const original = { ...model }; Object.assign(model, patch);
+    await controller.refresh(true); await run(); assert.equal(count(), 1); Object.assign(model, original);
+  }
+  await controller.refresh(true);
+  for (const patch of [{ elapsedMs: 0 }, { elapsedMs: '250' }, { promptTokens: null }, { completionTokens: 129 },
+    { completionTokens: -1 }, { finishReason: 'error' }, { route: 'dsh-native-provider', provider: 'localinfer', model: 'other' }]) {
+    api.handlers.set('/test', () => reply({ ...success, metrics: { ...metrics, ...patch } }));
+    await run(); assert.equal(count(), 1);
+  }
+  api.handlers.set('/test', () => reply({ error: 'failed' }, 500));
+  assert.equal(await run(), false); assert.equal(count(), 1);
+  let finish;
+  api.handlers.set('/test', () => new Promise(resolve => { finish = () => resolve(reply(success)); }));
+  const cancelled = run(); controller.cancelTest('qwen'); finish();
+  assert.equal(await cancelled, false); assert.equal(count(), 1);
+  const restarted = run(); model.pid++; await controller.refresh(true); finish();
+  await restarted; assert.equal(count(), 1);
+  api.handlers.set('/test', () => reply(success));
+  await run(); assert.equal(count(), 2);
 });

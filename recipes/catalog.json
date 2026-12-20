@@ -1,0 +1,26 @@
+{
+  "formatVersion": 1,
+  "builds": [
+    { "backendId": "llamacpp", "builder": "cmake", "source": "pinned", "accelerator": "auto", "jobs": 2 },
+    { "backendId": "basalt", "builder": "cmake", "source": "pinned", "accelerator": "cuda", "jobs": 1 },
+    { "backendId": "ninfer", "builder": "cmake", "source": "local", "accelerator": "cuda", "jobs": 1 },
+    { "backendId": "radiance", "builder": "cmake", "source": "local", "accelerator": "auto", "jobs": 2 },
+    { "backendId": "avalon", "builder": "cmake", "source": "local", "accelerator": "auto", "jobs": 2 },
+    { "backendId": "sglang", "builder": "python", "source": "local", "accelerator": "auto", "jobs": 1 },
+    { "backendId": "vllm", "builder": "python", "source": "local", "accelerator": "auto", "jobs": 1 }
+  ],
+  "deployments": [
+    {
+      "id": "mia-deepseek-v41-flash-1214",
+      "title": "DeepSeek V4.1 Flash 1214",
+      "kind": "mia-tensorfold-tp2",
+      "recipe": "MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks",
+      "version": "v1.5.1",
+      "recipeCommit": "0e04751f7cb69b62b1b5397820b3b281bea642be",
+      "engineCommit": "83b5b7f186570f74066f31454b43f499d54a8628",
+      "repo": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw",
+      "revision": "d6b31baf100cc5952ca854a1111f7bbf0bf7545f",
+      "values": { "CONTEXT": 32768, "POOL_TOKENS": 32768, "PARALLEL": 4, "MAX_TOKENS": 4096, "VISION": false, "SESSIONS": false }
+    }
+  ]
+}

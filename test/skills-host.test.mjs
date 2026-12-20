@@ -15,14 +15,15 @@ const native = await import('@deepseek-ai/dsh-tool-registry-native')
 const core = 'localinfer-studio'
 const deploy = 'localinfer-deploy'
 const maintain = 'localinfer-maintain'
-const plugins = { [core]: 'dsh-localinfer', [deploy]: 'dsh-localinfer/deploy', [maintain]: 'dsh-localinfer/maintain' }
+const recipes = 'localinfer-recipes'
+const plugins = { [core]: 'dsh-localinfer', [deploy]: 'dsh-localinfer/deploy', [maintain]: 'dsh-localinfer/maintain', [recipes]: 'dsh-localinfer/recipes' }
 const tools = { [deploy]: 'localinfer_handoff', [maintain]: 'localinfer_review' }
 const manifestPath = resolvePluginResource('dsh-localinfer/package.json', import.meta.url)
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
 const layers = bundlePatchPaths(dirname(manifestPath), manifest.dsh.bundle).map(path => loadOverlayPatches(manifest.name, path))
 const entries = composeEntries(layers, assert.fail)
 
-test('the LocalInfer bundle exposes three distinct, default-on Host entries via its package exports', async () => {
+test('the LocalInfer bundle exposes four distinct, default-on Host entries via its package exports', async () => {
   assert.deepEqual(entries.map(entry => entry.id).sort(), Object.keys(plugins).sort())
   for (const { id, name, disabled = false } of entries) {
     assert.equal(name, plugins[id])
@@ -41,7 +42,7 @@ test('the LocalInfer bundle exposes three distinct, default-on Host entries via 
   }
 })
 
-test('LocalInfer skill rows remain independent through all eight switch combinations and reloads', { timeout: 10000 }, async t => {
+test('LocalInfer components remain independent through all sixteen switch combinations and reloads', { timeout: 10000 }, async t => {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   ctx.provide('systemPrompt', { tools() {} })
@@ -72,7 +73,7 @@ test('LocalInfer skill rows remain independent through all eight switch combinat
     await ctx.loader.create(entry.id === core ? { ...entry, name: 'cordis:studio' } : { ...entry })
   }
 
-  const enabled = new Set([core, deploy, maintain])
+  const enabled = new Set([core, deploy, maintain, recipes]), seen = new Set()
   async function check() {
     await ctx.loader.await()
     // Loader waits for entry fibers, not their async ctx.inject() children.
@@ -80,6 +81,10 @@ test('LocalInfer skill rows remain independent through all eight switch combinat
     const skills = [deploy, maintain].filter(id => enabled.has(id))
     const names = enabled.has(core) ? skills.map(id => tools[id]) : []
     assert.equal(Boolean(ctx.get('localinferHandoff')), enabled.has(core))
+    const book = ctx.get('localinferRecipes')
+    assert.equal(Boolean(book), enabled.has(recipes))
+    if (book) assert.equal(book.snapshot().builds.length, 7)
+    seen.add([...enabled].sort().join(','))
     for (const scope of [undefined, agent]) {
       assert.deepEqual((await ctx.skills.list({ scope })).map(s => s.name), skills)
       assert.deepEqual(ctx.tools.getAll(scope).map(t => t.name).sort(), names)
@@ -119,8 +124,8 @@ test('LocalInfer skill rows remain independent through all eight switch combinat
     assert.deepEqual(withdrawn.splice(0).sort(), lost)
   }
   // Flip one row at a time, including repeated Studio re-provisioning with both skills live.
-  for (const id of [core, deploy, core, maintain, core, deploy, core, maintain, core, core]) {
-    await change(id)
-  }
-  for (const id of [deploy, maintain, core]) await change(id, true)
+  const cycle = [core, deploy, core, maintain, core, deploy, core]
+  for (const id of [...cycle, recipes, ...cycle, recipes, core, core]) await change(id)
+  assert.equal(seen.size, 16)
+  for (const id of [recipes, deploy, maintain, core]) await change(id, true)
 })

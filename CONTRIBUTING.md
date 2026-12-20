@@ -4,14 +4,21 @@
 
 ```sh
 npm test
+npm run test:perf
 npm run check:package
 ```
+
+性能门槛使用本地合成资产和真实配置、配方索引，分别测空缓存、复用摘要、压缩详情及兼容快照的构建和 UTF-8 JSON 序列化。不会运行模型，不覆盖完整 HTTP、前端绘制或推理耗时。`node scripts/perf.mjs --check --baseline /absolute/path/to/trusted-RC1-source` 可在相同样本上加入 RC1 对照。该命令会导入基线源码，仅使用已核对的本机 0.9.0-rc.1。检查详情无损还原、摘要字节数与延迟上限；不要用单次冷缓存或模拟权重结果宣称真实生成提速。
 
 核心测试直接运行源码，所需 JavaScript 模块均在仓库内。可以通过 Node 测试参数缩小范围，例如 `npm test -- --test-name-pattern=inventory`。`npm run test:portable` 使用 Node.js 和环回连接验证空工作区、IPv4 单栈情况下的启动及兼容端点流式生成。测试也使用合成权重和 Node.js 测试引擎，验证本机子进程启动、流式响应、认证和停止后的端口释放。对外 HTTPS 验收使用 Node.js 生成的短期环回证书，测试客户端在单次连接中信任该证书，并核对发布密钥、模型查询和监听器关闭。
 
 在源码目录运行 `npm run --silent pack:release -- <已有输出目录>` 可离线生成 `.tgz`，并在标准输出返回包含文件名、字节数与 SHA‑256 的 JSON。打包时会统一归档中文本文件的权限。CI 使用同一版本的 Node.js 和 npm 从两份源码分别打包，核对它们的 SHA‑256。Linux、macOS 和 Windows 作业用 `npm run test:portable-package -- <包路径> <SHA-256>` 校验并离线安装选定的一份归档，再用已安装的插件文件运行上述连接和进程测试。
 
-使用 `npm run test:host` 验证 DSH 原生模型供应商、子代理权限和试运行。验收命令会查找 Linux 的 `/opt`、macOS 的 `Applications`，以及 Windows 的用户程序目录和 `Program Files` 中的 DSH 桌面版。自定义安装可用 `DSH_TEST_ELECTRON` 指定桌面可执行文件的绝对路径，脚本会从同一安装定位运行时。单独准备的运行时可用 `DSH_TEST_RUNTIME_ROOT` 指定。验收会在需要时使用宿主的 Node 模式。
+使用 `npm run test:host` 验证 DSH 原生模型供应商、四组件开关组合、子代理权限和试运行。验收命令会查找 Linux 的 `/opt`、macOS 的 `Applications`，以及 Windows 的用户程序目录和 `Program Files` 中的 DSH 桌面版。自定义安装可用 `DSH_TEST_ELECTRON` 指定桌面可执行文件的绝对路径，脚本会从同一安装定位运行时。单独准备的运行时可用 `DSH_TEST_RUNTIME_ROOT` 指定。验收会在需要时使用宿主的 Node 模式。
+
+部署配方用 `lib/builtin-recipes.json` 和 `lib/recipe-schema.js` 维护。社区投稿在独立目录仓库中按 `recipes/<owner>/<slug>.json` 提交单条数据，不要提交生成索引或代码。协议修改后请在目录仓库运行 `node scripts/check-plugin.mjs /path/to/dsh-localinfer`，确保校验器一致。不要给新来源增加执行权限；预览、一次性确认、版本锁定和实际启动检查分别由插件承担。
+
+旧版构建和双机模板维护在 `recipes/catalog.json`，只允许 `lib/recipes.js` 接受的声明字段。源码构建引用核心已有的后端与校验值；双机模板应固定公开版本和修订并只提供允许的参数值。不得加入本机路径、节点地址、凭据、环境变量或命令。新增模板时请同步更新来源、翻译、正反例及安装烟测。
 
 使用 `npm run test:install` 验证发行包。命令通过本地 DSH 桌面 CLI 离线安装到临时 profile，默认使用环回地址上的 OpenAI 兼容服务夹具。测试检查服务发现、模型登记、流式生成和连接关闭，也验证关闭连接后上游仍可用。默认的服务夹具验收还会通过 DSH 管理接口启动 HTTPS，切换已发布的模型，用原地址和密钥调用第二个模型，再确认监听端口关闭。该路径只需要 DSH 和 Node.js。可用 `npm run test:install -- <包的绝对路径> <SHA-256>` 验证已有归档，测试回执会记录归档 SHA‑256。使用 `DSH_TEST_ELECTRON` 和 `DSH_TEST_RUNTIME_ROOT` 可指定桌面安装位置。
 
@@ -28,7 +35,7 @@ npm run test:install
 ```sh
 LOCALINFER_SMOKE_ARCHIVE_DIR=/absolute/path/to/engine-archives \
 LOCALINFER_SMOKE_MODEL=/absolute/path/to/model.gguf \
-npm run test:install -- /absolute/path/to/dsh-localinfer-0.7.1.tgz PLUGIN_SHA256
+npm run test:install -- /absolute/path/to/dsh-localinfer-0.9.0-rc.2.tgz PLUGIN_SHA256
 ```
 
 原生 GGUF 验收还会发布当前模型，使用独立的 HTTPS 密钥请求流式补全，并核对发布停止后引擎仍在运行。发布默认使用环回地址和系统分配的端口。要验证本机网卡绑定，可在隔离网络中将 `LOCALINFER_SMOKE_PUBLISH_HOST` 设为已分配给测试网卡的 IPv6 或 IPv4 地址。测试会为该地址生成短期证书，客户端仅在本次连接中信任它。
@@ -42,6 +49,7 @@ export_parent=$(mktemp -d)
 npm run export:source -- "$export_parent/localinfer"
 cd "$export_parent/localinfer"
 npm test
+npm run test:perf
 npm run check:package
 ```
 

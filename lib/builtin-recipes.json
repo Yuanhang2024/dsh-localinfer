@@ -1,0 +1,46 @@
+{
+  "formatVersion": 2,
+  "recipes": [
+    {
+      "id": "localinfer/gguf",
+      "version": "1.0.0",
+      "title": "GGUF · llama.cpp",
+      "backendId": "llamacpp",
+      "format": "gguf",
+      "presets": [
+        { "id": "inherit", "title": "沿用本机设置 · Local defaults", "options": {} },
+        { "id": "single", "title": "单路 · 4K pool · 1 slot", "options": { "ctx-size": 4096, "parallel": 1 } },
+        { "id": "pair", "title": "双路 · 8K pool · 2 slots", "options": { "ctx-size": 8192, "parallel": 2 } }
+      ]
+    },
+    {
+      "id": "localinfer/basalt",
+      "version": "1.0.0",
+      "title": "Basalt · CUDA",
+      "backendId": "basalt",
+      "format": "basalt",
+      "presets": [
+        { "id": "inherit", "title": "沿用本机设置 · Local defaults", "options": {} },
+        { "id": "single", "title": "单路 · 4K context · 1 slot", "options": { "max-context": 4096, "max-running": 1 } },
+        { "id": "pair", "title": "双路 · 8K context · 2 slots", "options": { "max-context": 8192, "max-running": 2 } }
+      ]
+    },
+    {
+      "id": "localinfer/qwen25-05b-q4-k-m",
+      "version": "1.0.0",
+      "title": "Qwen2.5 0.5B Instruct · Q4_K_M",
+      "backendId": "llamacpp",
+      "format": "gguf",
+      "match": {
+        "repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+        "revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+        "filename": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+      },
+      "presets": [
+        { "id": "single", "title": "单路 · 4K pool · 1 slot", "options": { "ctx-size": 4096, "parallel": 1 } },
+        { "id": "pair", "title": "双路 · 8K pool · 2 slots", "options": { "ctx-size": 8192, "parallel": 2 } }
+      ]
+    }
+  ]
+}
