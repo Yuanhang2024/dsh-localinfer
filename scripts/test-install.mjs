@@ -174,6 +174,9 @@ async function installSmoke() {
     await runStep('Installed LocalInfer lifecycle', electron, [
       '--expose-internals', join(project, 'scripts', 'install-smoke-host.mjs'), scratch, profile,
     ], { cwd: scratch, env: desktopEnv })
+    await runStep('Desktop Plugin Manager switches', electron, [
+      '--expose-internals', join(project, 'scripts', 'install-smoke-switches.mjs'), scratch, profile,
+    ], { cwd: scratch, env: desktopEnv })
   } finally {
     const current = lstatSync(scratch)
     assert(current.isDirectory() && current.dev === identity.dev && current.ino === identity.ino, 'The smoke scratch directory changed ownership.')

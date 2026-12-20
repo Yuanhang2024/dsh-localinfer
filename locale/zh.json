@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "LocalInfer · 本地推理",
+    "description": "从侧栏 LocalInfer 管理模型、引擎和多机部署。顶部开关控制整包；开启后，在下方「包含的组件」里单独开关本地推理、配方和两个 Skill。关闭整包或本地推理会停止本机托管模型，并按各部署的退出策略处理。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

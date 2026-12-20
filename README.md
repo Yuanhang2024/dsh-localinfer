@@ -1,12 +1,28 @@
 # dsh-localinfer · LocalInfer
 
-[简体中文](README.zh-CN.md) · [RC2 pre-release](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2) · [Recipe Market](https://github.com/Yuanhang2024/dsh-localinfer-recipes) · [Submit a recipe](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md#english)
+[简体中文](README.zh-CN.md) · [Install](#quickstart) · [Enable or disable](#enable-or-disable-localinfer) · [Recipe Market](https://github.com/Yuanhang2024/dsh-localinfer-recipes) · [Submit a recipe](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md#english)
 
 LocalInfer is a native DSH plugin for managing inference models and deployments. It can host Radiance, Avalon, Ninfer, llama.cpp, Basalt, SGLang, vLLM, and single-node TensorFold locally. A separate deployment controller manages images, models, and cluster endpoints for two-node TensorFold deployments. The LocalInfer panel is available in English and Simplified Chinese.
 
-## One bundle, four switches
+## Screenshots
 
-Open **DSH → Plugins → LocalInfer** to toggle each component. All four are on for new installations. Turn both skills off for a GUI-only setup; recipes need neither a skill nor an online model. Disabling the core triggers the [exit policy](#releasing-gpu-memory-on-exit). Enabled skills can still offer manual guidance without the core; their tools are unavailable.
+These earlier DSH captures are cropped and host identifiers are hidden. Select an image to enlarge it. Layout, options and readings may differ in the current build.
+
+| Model library and memory budget | Engine parameters and context |
+| :---: | :---: |
+| [![Dark model library with measured memory, estimated usage and backend filters](docs/screenshots/library.png)](docs/screenshots/library.png) | [![Searchable engine settings for context size, KV and RoPE](docs/screenshots/parameters.png)](docs/screenshots/parameters.png) |
+| **Local model import** | **Two-node deployment and links** |
+| [![Light import form for SGLang runtime, devices and launch options](docs/screenshots/import.png)](docs/screenshots/import.png) | [![Two Spark nodes showing available memory, storage and link speeds](docs/screenshots/topology.png)](docs/screenshots/topology.png) |
+
+## Enable or disable LocalInfer
+
+1. **Whole pack:** in the DSH sidebar, open **Plugins → Installed**. Use the switch on the LocalInfer card or at the top of its details. You don't need to uninstall it.
+2. **Individual components:** leave the pack on, open **LocalInfer · Local inference** and scroll to **Components**. If switches are missing, check that you're in **Plugins**, not the marketplace, and that the pack is on. Version 0.7.x has only the core and two skills, not Recipes.
+3. **GUI only:** keep Local inference on and turn off both skills. Recipes require neither a skill nor an online model. If just the core is off, enabled skills can still give manual guidance but their tools are unavailable.
+
+If DSH reports a page sync failure, select **Retry this page**. Check the status in **Plugins** before toggling again: the host may already have applied the change.
+
+> Turning off the pack or Local inference stops locally managed models started by the plugin and triggers each deployment's [exit policy](#releasing-gpu-memory-on-exit). Closing the panel does not disable the plugin. To stop just one model, use the model library.
 
 | Component | Purpose |
 | --- | --- |
@@ -55,6 +71,14 @@ https://raw.githubusercontent.com/Yuanhang2024/dsh-localinfer-recipes/main/index
 - Under **Weights → Existing instances → Export recipe**, select saved settings or a named preset. Review the resulting draft before sharing. Only allowed numerical settings are projected, not original names, paths, keys, GPU IDs or commands. For a contribution, extract one object from `recipes`, assign a public ID and version, and submit it for directory review. The plugin does not publish.
 - With Studio and Recipes enabled on a tool-capable host, `localinfer_recipes` lists cached entries or exports a draft. It cannot download, run or change sources. Disabling Recipes leaves weight management, existing instances and manual editing available.
 
+### Upstream projects (0.9.0-rc.3 candidate)
+
+Open **Model library → Recipe market → Upstream projects** to browse projects by MiaAI-Lab and JRB AI offline. Check pinned commits, hardware, licenses and notices. **Listing is not a submission or endorsement by the original author, nor proof of inference.** These records are separate from deployable v2 recipes. Do not paste v3 into v2 offline import. Details load on demand. The `curated` action of `localinfer_recipes` reads up to 32 local summaries without contacting the network.
+
+- The two-node Mia DeepSeek V4.1 Flash 1214 entry links to an existing deployment only if the project, version, TensorFold and EXL3 revisions and TP2 topology match an installed template and registered deployment. Single-node projects (including JRB Ripple-65B) are references only. Directory data cannot change settings, queue jobs or launch models.
+- Explicit refresh reads only the market's fixed public `index-v3.json`, not the authors' code. An unpublished, unreachable or rejected update leaves the local view available. Cache warnings disable refresh and template navigation. A withdrawal hides the entry on the next successful update; it does not delete existing models, deployments or settings.
+- For corrections, withdrawals or ownership claims use [market Issues](https://github.com/Yuanhang2024/dsh-localinfer-recipes/issues) with an entry ID and public evidence only. Claims require maintainer review.
+
 ### Existing build and multi-node templates
 
 The catalog ships offline in the same package. No additional repository, installation or AI is required. Disabling this component removes recipe shortcuts, not filled drafts, jobs, presets or deployments. Manual builds, launches and exit protection remain with Studio.
@@ -66,7 +90,7 @@ Templates do not include weights, images, controllers or toolchains. They do not
 
 ## Quickstart
 
-> [0.9.0-rc.2](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2) includes the recipe market. The stable release 0.7.1 **does not include Recipes**.
+> **Main branch: 0.9.0-rc.3** includes Upstream projects. With Node.js 24 and npm, run `npm run --silent pack:release -- .` from the repository root. Check the reported filename and SHA-256, then enter the absolute path of the generated `.tgz` under **Plugins → Add plugin**. Don't install the source or market ZIP. [RC2](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2) includes the v2 market but not Upstream projects. Stable 0.7.1 does not include Recipes.
 
 Before upgrading, manually stop any older instances you want to shut down. The new version does not take ownership of services already running.
 

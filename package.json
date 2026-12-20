@@ -1,6 +1,6 @@
 {
   "name": "dsh-localinfer",
-  "version": "0.9.0-rc.2",
+  "version": "0.9.0-rc.3",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -27,7 +27,7 @@
     "./recipes": "./lib/recipes.js",
     "./deploy": "./lib/skill-deploy.js",
     "./maintain": "./lib/skill-maintain.js",
-    "./locale/*.json": "./components/studio/locale/*.json",
+    "./locale/*.json": "./locale/*.json",
     "./icon": "./components/studio/icon.svg",
     "./recipes/locale/*.json": "./components/recipes/locale/*.json",
     "./recipes/icon": "./components/recipes/icon.svg",
@@ -41,6 +41,9 @@
   "files": [
     "lib",
     "components",
+    "locale",
+    "docs",
+    "!docs/screenshots",
     "recipes/catalog.json",
     "skills",
     "cordis.patch.yml",

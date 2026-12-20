@@ -8,6 +8,12 @@ LocalInfer 的安装包包含 DSH 插件代码、Web 客户端和命令行参数
 
 `recipes/catalog.json` 是 LocalInfer 自有的声明式模板。源码构建引用 `lib/build-profiles.js` 中已有的项目及源码修订。Mia 双机调参模板匹配 [DeepSeek V4.1 Flash 1214 v1.5.1](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/0e04751f7cb69b62b1b5397820b3b281bea642be) 和 [EXL3 权重修订](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw/tree/d6b31baf100cc5952ca854a1111f7bbf0bf7545f)。本包只记录公开修订信息和调参值，不分发第三方补丁、启动器、编译器、镜像或权重。
 
+## v3 上游索引 / Upstream directory
+
+`lib/curated-builtin.json` 是收录时的公开事实快照，`lib/curated-schema.js` 与市场校验器一致。项目原作者为 [MiaAI-Lab](https://github.com/MiaAI-Lab) 与 [JRB AI](https://github.com/jrb-ai)。LocalInfer 整理仓库名称、版本、提交号、硬件、许可和引用，不转载上游代码、说明正文、补丁、图标、镜像或权重。界面从固定仓库及提交号生成 LICENSE 和可选 NOTICE 链接。上游项目、衍生引擎、权重和依赖的许可分别适用；本项目的 MIT 不替代其条款。收录不代表原作者投稿、认领、推荐或实测。
+
+LocalInfer compiled the public metadata and links, not the upstream projects. Follow the pinned license and notice links, and check each engine, model and dependency separately. No upstream code, assets, containers or weights are redistributed here. Listings do not imply endorsement or tested performance.
+
 ## 随包参数表
 
 随包参数表记录历史 CLI 的参数名及 LocalInfer 用于界面和输入验证的类型、分组、枚举和数值范围。常用参数的中文说明由 LocalInfer 维护。高级项可按参数名或分组查找，具体用法以所选运行时的 `--help` 为准。

@@ -1,0 +1,152 @@
+{
+  "formatVersion": 3,
+  "entries": [
+    {
+      "id": "localinfer/jrb-ripple-65b-single-spark",
+      "version": "1.0.0",
+      "title": "Ripple-65B Preview on one DGX Spark",
+      "source": "indexed",
+      "maintainer": "Yuanhang2024",
+      "level": 3,
+      "checkedAt": "2026-12-20",
+      "upstream": {
+        "repo": "jrb-ai/ripple-65b-single-spark",
+        "author": "jrb-ai",
+        "commit": "7629635aca725e9624f6807ee89a06724afbb8e7",
+        "license": "Apache-2.0",
+        "licenseFile": "LICENSE"
+      },
+      "runtime": {
+        "engine": "tensorfold",
+        "commit": "f0c3ba95eb9a462b26733aa8269a611641672ddd"
+      },
+      "weights": [
+        {
+          "repo": "ricursiveAI/Ripple-65B-Preview-NVFP4",
+          "revision": "99eea4477a001a41b86914e41feb4b2ed86105e5",
+          "format": "NVFP4"
+        },
+        {
+          "repo": "ricursiveAI/Ripple-65B-Preview-DFlash2",
+          "revision": "35609b3be3dd08a822b3ba1257c1ea5dd6f87632",
+          "format": "BF16"
+        }
+      ],
+      "hardware": {
+        "platform": "dgx-spark",
+        "nodes": 1
+      },
+      "adapter": "none",
+      "evidence": "metadata"
+    },
+    {
+      "id": "localinfer/mia-deepseek-v41-flash-1214",
+      "version": "1.0.0",
+      "title": "DeepSeek V4.1 Flash 1214",
+      "source": "curated",
+      "maintainer": "Yuanhang2024",
+      "level": 4,
+      "checkedAt": "2026-12-20",
+      "upstream": {
+        "repo": "MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks",
+        "author": "MiaAI-Lab",
+        "commit": "0e04751f7cb69b62b1b5397820b3b281bea642be",
+        "tag": "v1.5.1",
+        "license": "Apache-2.0",
+        "licenseFile": "LICENSE",
+        "noticeFile": "NOTICE"
+      },
+      "runtime": {
+        "engine": "tensorfold",
+        "commit": "83b5b7f186570f74066f31454b43f499d54a8628"
+      },
+      "weights": [
+        {
+          "repo": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw",
+          "revision": "d6b31baf100cc5952ca854a1111f7bbf0bf7545f",
+          "format": "EXL3"
+        }
+      ],
+      "hardware": {
+        "platform": "dgx-spark",
+        "nodes": 2,
+        "tp": 2
+      },
+      "adapter": "mia-tensorfold-tp2",
+      "evidence": "metadata"
+    },
+    {
+      "id": "localinfer/mia-deepseek-v41-flash-1214-single-spark",
+      "version": "1.0.0",
+      "title": "DeepSeek V4.1 Flash 1214 on one DGX Spark",
+      "source": "indexed",
+      "maintainer": "Yuanhang2024",
+      "level": 3,
+      "checkedAt": "2026-12-20",
+      "upstream": {
+        "repo": "MiaAI-Lab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+        "author": "MiaAI-Lab",
+        "commit": "b08c3201e943558f85cfce5b90d933b53051b542",
+        "license": "Apache-2.0",
+        "licenseFile": "LICENSE",
+        "noticeFile": "NOTICE"
+      },
+      "runtime": {
+        "engine": "tensorfold",
+        "commit": "83b5b7f186570f74066f31454b43f499d54a8628"
+      },
+      "weights": [
+        {
+          "repo": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+          "revision": "79cfc0c795b7a4035e0ea4f74bc79d8fd47cb7a0",
+          "format": "EXL3"
+        }
+      ],
+      "hardware": {
+        "platform": "dgx-spark",
+        "nodes": 1,
+        "tp": 1
+      },
+      "adapter": "none",
+      "evidence": "metadata"
+    },
+    {
+      "id": "localinfer/mia-qwen4-35b-fp8-single-spark",
+      "version": "1.0.0",
+      "title": "Qwen4-35B-A3B FP8 on one DGX Spark",
+      "source": "indexed",
+      "maintainer": "Yuanhang2024",
+      "level": 3,
+      "checkedAt": "2026-12-20",
+      "upstream": {
+        "repo": "MiaAI-Lab/Qwen4-35B-FP8-DGX-Spark",
+        "author": "MiaAI-Lab",
+        "commit": "9d5ad0d9143afea23876a37e557eddc2b4670fc4",
+        "license": "Apache-2.0",
+        "licenseFile": "LICENSE",
+        "noticeFile": "NOTICE"
+      },
+      "runtime": {
+        "engine": "tensorfold"
+      },
+      "weights": [
+        {
+          "repo": "Qwen/Qwen4-35B-A3B-FP8",
+          "revision": "96ea0a8503cae69ab63ba4710bce595e50d2998e",
+          "format": "FP8"
+        },
+        {
+          "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+          "revision": "162f0a55c9d0649a91eaf7d4514df15f6c5c95c8",
+          "format": "BF16"
+        }
+      ],
+      "hardware": {
+        "platform": "dgx-spark",
+        "nodes": 1
+      },
+      "adapter": "none",
+      "evidence": "metadata"
+    }
+  ]
+}

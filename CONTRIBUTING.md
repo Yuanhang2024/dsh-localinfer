@@ -18,7 +18,11 @@ npm run check:package
 
 使用 `npm run test:host` 验证 DSH 原生模型供应商、四组件开关组合、子代理权限和试运行。验收命令会查找 Linux 的 `/opt`、macOS 的 `Applications`，以及 Windows 的用户程序目录和 `Program Files` 中的 DSH 桌面版。自定义安装可用 `DSH_TEST_ELECTRON` 指定桌面可执行文件的绝对路径，脚本会从同一安装定位运行时。单独准备的运行时可用 `DSH_TEST_RUNTIME_ROOT` 指定。验收会在需要时使用宿主的 Node 模式。
 
+`npm run test:install` 还在独立的临时 profile 用桌面宿主的插件管理器和热重载服务验证整包、四个组件的关闭和恢复，检查客户端、路由、Skill、工具和中英文详情。它不点击浏览器。主程序语言文件应位于包根 `locale/`，供详情读取器和模块导出共用；其他组件使用各自的子路径。`docs/screenshots/` 仅用于源码中的 README；只能加入逐张脱敏、核对过的实拍。`pack:release` 将安装包内的截图表格替换为 GitHub 链接，保留本地详情图。
+
 部署配方用 `lib/builtin-recipes.json` 和 `lib/recipe-schema.js` 维护。社区投稿在独立目录仓库中按 `recipes/<owner>/<slug>.json` 提交单条数据，不要提交生成索引或代码。协议修改后请在目录仓库运行 `node scripts/check-plugin.mjs /path/to/dsh-localinfer`，确保校验器一致。不要给新来源增加执行权限；预览、一次性确认、版本锁定和实际启动检查分别由插件承担。
+
+上游项目 v3 独立于可部署的 v2。联合打包时核对市场 `index-v3.json` 对应的 `lib/curated-builtin.json` 和两份 `lib/curated-schema.js` 逐字节一致，后续市场可单独更新。不要从观测报告创建作者标识或可执行参数。适配器只允许跳转已有部署详情，不能把服务器给出的别名解释为模块、命令或控制器。
 
 旧版构建和双机模板维护在 `recipes/catalog.json`，只允许 `lib/recipes.js` 接受的声明字段。源码构建引用核心已有的后端与校验值；双机模板应固定公开版本和修订并只提供允许的参数值。不得加入本机路径、节点地址、凭据、环境变量或命令。新增模板时请同步更新来源、翻译、正反例及安装烟测。
 
@@ -37,7 +41,7 @@ npm run test:install
 ```sh
 LOCALINFER_SMOKE_ARCHIVE_DIR=/absolute/path/to/engine-archives \
 LOCALINFER_SMOKE_MODEL=/absolute/path/to/model.gguf \
-npm run test:install -- /absolute/path/to/dsh-localinfer-0.9.0-rc.2.tgz PLUGIN_SHA256
+npm run test:install -- /absolute/path/to/dsh-localinfer-0.9.0-rc.3.tgz PLUGIN_SHA256
 ```
 
 原生 GGUF 验收还会发布当前模型，使用独立的 HTTPS 密钥请求流式补全，并核对发布停止后引擎仍在运行。发布默认使用环回地址和系统分配的端口。要验证本机网卡绑定，可在隔离网络中将 `LOCALINFER_SMOKE_PUBLISH_HOST` 设为已分配给测试网卡的 IPv6 或 IPv4 地址。测试会为该地址生成短期证书，客户端仅在本次连接中信任它。
@@ -55,6 +59,6 @@ npm run test:perf
 npm run check:package
 ```
 
-每次推送或发起 PR，GitHub Actions 都会在 Linux 的干净源码导出中运行核心测试、发行包检查和配方性能检查。若 `Check recipe performance budgets` 失败，请用 `npm run test:perf` 复现，查看对应场景的摘要和详情字节数、冷读及热读耗时。超出预算会阻止本次 CI 继续打包。源码导出收录运行库、贡献文档、测试夹具与 CI 配置，不包含本机截图、浏览器配置或机器验收产物。
+每次推送或发起 PR，GitHub Actions 都会在 Linux 的干净源码导出中运行核心测试、发行包检查和配方性能检查。若 `Check recipe performance budgets` 失败，请用 `npm run test:perf` 复现，查看对应场景的摘要和详情字节数、冷读及热读耗时。超出预算会阻止本次 CI 继续打包。源码导出收录运行库、贡献文档、已审核的 README 截图、测试夹具与 CI 配置，不包含原始截图、浏览器配置或机器验收产物。
 
 维护参数表时，可用所选运行时的 `--help` 核对参数名和能力，再用 LocalInfer 自己的简短说明描述配置用途。高级选项可以只保留参数名和分组。 [参数来源](PROVENANCE.md)

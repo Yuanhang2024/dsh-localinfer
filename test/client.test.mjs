@@ -7013,7 +7013,7 @@ async function recipeWorkspace(t, prepare = () => {}) {
     return reply({ok:true});
   });
   await controller.refresh();
-  return {api,controller,id,by,view,select,action,calls,plan,definition,remote};
+  return {api,controller,React,id,by,view,select,action,calls,plan,definition,remote};
 }
 
 test('recipe studio: model shortcut, automatic choices, review, explicit start, and full editor preserve the original', async t => {
@@ -7163,6 +7163,319 @@ test('recipe studio: source cache is passive; imports, subscription, sync and re
     {action:'subscribe',url,token:'token-1'},{action:'refresh',sourceId:'github-a',token:'token-1'},
     {action:'remove',sourceId:'local-a',token:'token-1'}]);
   assert.ok(api.calls.every(row=>['/status','/recipe-studio'].includes(row.path)));
+});
+
+async function curatedWorkspace(t) {
+  const book = createRecipeBook().snapshot(), template = book.deployments[0];
+  template.targets = ['deepseek-exp'];
+  const mia = {id:'localinfer/' + template.id, title:template.title, version:'1.0.0', source:'curated', maintainer:'Yuanhang2024',
+    checkedAt:'2026-12-20', level:4, evidence:'metadata', adapter:template.kind, runtime:{engine:'tensorfold', commit:template.engineCommit},
+    upstream:{repo:template.recipe, author:'MiaAI-Lab', tag:template.version, commit:template.recipeCommit,
+      license:'Apache-2.0', licenseFile:'LICENSE', noticeFile:'NOTICE'},
+    weights:[{repo:template.repo, revision:template.revision, format:'EXL3'}], hardware:{platform:'dgx-spark', nodes:2, tp:2},
+    templateId:template.id, targets:[...template.targets]};
+  const indexed = {id:'localinfer/ripple', title:'Ripple 65B', version:'1.0.0', source:'indexed', maintainer:'Yuanhang2024',
+    checkedAt:'2026-12-20', level:3, evidence:'metadata', adapter:'none', runtime:{engine:'other'},
+    upstream:{repo:'jrb-ai/ripple-65b-single-spark', author:'jrb-ai', commit:'7'.repeat(40), license:'NOASSERTION'},
+    weights:[], hardware:{platform:'dgx-spark', nodes:1}, targets:[]};
+  const curated = {origin:'bundled', formatVersion:3, entries:[mia,indexed]};
+  const work = await recipeWorkspace(t, (_, data) => {
+    data.studioLive = {instance:'host', features:{curatedCatalog:true}, versions:{}};
+    data.recipes = book;
+  });
+  const v2 = work.api.handlers.get('/recipe-studio');
+  work.api.handlers.set('/recipe-studio', body => body.action.startsWith('curated') ? reply({curated}) : v2(body));
+  const panel = () => unique(work.view(), 'id', 'li-recipe-pane-market');
+  const target = () => unique(panel(), 'data-curated-target', 'deepseek-exp');
+  tab(work.view, 'li-recipe-market');
+  return {...work, panel, target, mia, indexed, curated};
+}
+
+test('upstream projects: opt in locally, retain v2 choices and preview, only navigate to matching native targets', async t => {
+  const {api, controller, panel, view, by, action, calls, select, target, mia, indexed} = await curatedWorkspace(t);
+  assert.equal(calls().length,0);
+  assert.doesNotMatch(strings(panel()),/MiaAI-Lab|Ripple 65B/);
+  select('query','Sample'); select('preset','small');
+  assert.equal(await action('preview'),true);
+  const review = controller.getSnapshot().recipeTask, studio = controller.getSnapshot().data.recipeStudio;
+  const priorApply = by('action','apply').props.onClick;
+  assert.equal(await action('curated'),true);
+  assert.equal(await priorApply(),false);
+  assert.match(strings(panel()),/内置目录.*不代表上游投稿或认可.*未验证实际推理/);
+  assert.match(strings(unique(panel(),'data-curated-project', mia.id)),/MiaAI-Lab.*L4 多机部署.*2 × DGX Spark.*TP2.*TensorFold.*EXL3.*Apache-2.0.*NOTICE.*查看部署/);
+  const entry = unique(panel(),'data-curated-project', indexed.id);
+  assert.match(strings(entry),/jrb-ai.*仅索引.*L3 运行时.*许可未确认.*仅供参考/);
+  assert.equal(elements(entry, row => row.type === 'button').length,0);
+  const anchors = elements(panel(), row => row.type === 'a');
+  assert(anchors.every(({props}) => props.target === '_blank' && props.rel === 'noopener noreferrer' && props['aria-label'].includes('新标签页')));
+  const root = 'https://github.com/' + mia.upstream.repo;
+  const issues = 'https://github.com/Yuanhang2024/dsh-localinfer-recipes/issues';
+  assert.deepEqual(anchors.map(row => row.props.href),[issues+'/new?template=curation.yml',issues,root+'/tree/'+mia.upstream.commit,
+    root+'/blob/'+mia.upstream.commit+'/LICENSE', root+'/blob/'+mia.upstream.commit+'/NOTICE',
+    `https://github.com/${indexed.upstream.repo}/tree/${indexed.upstream.commit}`]);
+  assert.deepEqual(calls().slice(1),[{action:'curated',token:'token-1'}]);
+  assert.equal(controller.getSnapshot().data.recipeStudio,studio);
+  const obsolete = target().props.onClick;
+  assert.equal(action('curated-back'),true);
+  assert.equal(obsolete(),false);
+  assert.equal(by('field','query').props.value,'Sample');
+  assert.equal(by('field','preset').props.value,'small');
+  assert.equal(controller.getSnapshot().recipeTask,review);
+  assert.ok(by('action','apply'));
+  assert.equal(await action('curated'),true);
+  const {writes} = attachDeployments(api);
+  assert.equal(target().props.onClick(),true);
+  await flush();
+  assert.equal(controller.getSnapshot().view.tab,'deployments');
+  assert.equal(controller.getSnapshot().view.focusId,'deepseek-exp');
+  assert.equal(controller.getSnapshot().curated,null);
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(calls().map(row => row.action),['preview','curated','curated']);
+  assert.ok(api.calls.every(row => ['/status','/recipe-studio','/deployments'].includes(row.path)));
+  assert.ok(unique(view(), 'data-deployment-back', true));
+});
+
+test('upstream projects: returning focuses the entry instead of the old review, then a new preview takes focus', async t => {
+  const {React,view,action,plan,select} = await curatedWorkspace(t);
+  const effects = {}, focused = [];
+  React.useEffect = effect => { effects[React.componentName] = effect; };
+  // The fixture supplies the two component effects. Native autofocus is part
+  // of mounting, before the review and then the market's passive effects.
+  const commit = () => {
+    const tree = view();
+    const [review] = elements(tree, row => row.props.className === 'li-recipe-review');
+    if (elements(tree, row => row.props['data-recipe-action'] === 'curated' && row.props.autoFocus).length) focused.push('entry');
+    if (review) {
+      review.props.ref.current = {focus:()=>focused.push(plan.planId)};
+      effects.RecipeReview();
+    }
+    effects.RecipeMarket();
+  };
+  assert.equal(await action('preview'),true); commit();
+  assert.equal(await action('curated'),true); commit();
+  assert.equal(action('curated-back'),true); commit();
+  assert.deepEqual(focused,['review','entry']);
+  plan.planId='second'; select('preset','small');
+  assert.equal(await action('preview'),true); commit();
+  assert.deepEqual(focused,['review','entry','second']);
+});
+
+test('upstream projects: explicit updates serialize, report changes in English and preserve a good snapshot on failure', async t => {
+  const {api, controller, panel, action, calls, by, curated, indexed, target} = await curatedWorkspace(t);
+  const english = JSON.parse(await readFile(new URL('../lib/locale-en.json',import.meta.url),'utf8'));
+  api.handlers.set('/locale/en',()=>reply(english)); await controller.setLanguage('en');
+  await action('curated');
+  assert.match(strings(panel()),/Upstream projects.*Bundled catalog.*Check online.*endorsement.*Index only/);
+  assert.doesNotMatch(strings(panel()),/\p{Script=Han}/u);
+  const previous = target().props.onClick, check = by('action','curated-refresh').props.onClick;
+  let finish;
+  api.handlers.set('/recipe-studio',()=>new Promise(resolve => { finish = resolve; }));
+  const loading = check();
+  assert.equal(await check(),false);
+  assert.equal(by('action','curated-refresh').props.disabled,true);
+  assert.equal(target().props.disabled,true); assert.equal(previous(),false);
+  assert.match(strings(panel()),/Checking for project updates/);
+  assert.ok(element(panel(), row => row.type === 'progress' && row.props['aria-label']));
+  const updated = {...curated, origin:'cached', entries:[{...indexed, version:'1.1.0'},
+    {...indexed, id:'other/new', title:'New project', upstream:{...indexed.upstream, repo:'jrb-ai/new'}}]};
+  finish(reply({curated:updated}));
+  assert.equal(await loading,true);
+  assert.ok(!previous());
+  assert.match(strings(panel()),/Local cache.*Added: 1 · Updated: 1 · Removed: 1.*New project/);
+  assert.deepEqual(calls(),[{action:'curated',token:'token-1'},{action:'curated-refresh',token:'token-1'}]);
+  api.handlers.set('/recipe-studio',()=>reply({error:{code:'CURATED_REFRESH', message:'private detail'}},409));
+  assert.equal(await action('curated-refresh'),false);
+  assert.match(strings(panel()),/Showing the previous catalog.*New project/);
+  assert.doesNotMatch(strings(panel()),/private detail/);
+  api.handlers.set('/recipe-studio',()=>reply({error:{code:'CURATED_STALE'}},409));
+  assert.equal(await action('curated-refresh'),false);
+  assert.match(strings(panel()),/Reload local catalog.*may have changed.*New project/);
+  api.handlers.set('/recipe-studio',()=>reply({curated:{...updated, warning:'CURATED_CACHE'}}));
+  assert.equal(await action('curated-read'),true);
+  assert.equal(calls().at(-1).action,'curated');
+  assert.match(strings(panel()),/Local cache.*Updates and deployment matching are paused.*New project/);
+  assert.doesNotMatch(strings(panel()),/Check online/);
+  api.handlers.set('/recipe-studio',()=>reply({curated:{...updated, entries:[]}}));
+  assert.equal(await action('curated-read'),true);
+  assert.match(strings(panel()),/No upstream projects listed yet/);
+});
+
+test('upstream projects: ignore untrusted links and never treat a near match or an indexed project as a template', async t => {
+  const {api, view, action, panel, mia, indexed} = await curatedWorkspace(t);
+  mia.targets = [];
+  Object.assign(indexed,{templateId:mia.templateId, targets:['deepseek-exp']});
+  assert.equal(await action('curated'),true);
+  assert.match(strings(panel()),/已有内置模板.*需先配置对应的 Mia 控制器/);
+  assert.equal(elements(view(),row => row.props['data-curated-target']).length,0);
+  mia.targets = ['deepseek-exp']; mia.runtime.commit = 'a'.repeat(40);
+  assert.equal(await action('curated-refresh'),true);
+  assert.equal(elements(view(),row => row.props['data-curated-target']).length,0);
+  for (const patch of [{repo:'https://unsafe.example/user/repo'}, {repo:'owner/..'}, {commit:'main'},
+    {licenseFile:'../other'}, {noticeFile:'NOTICE?query=invalid'}]) {
+    const bad = {...mia, title:'Untrusted', upstream:{...mia.upstream,...patch}};
+    api.handlers.set('/recipe-studio',()=>reply({curated:{formatVersion:3,origin:'cached',entries:[bad]}}));
+    assert.equal(await action('curated-refresh'),false);
+    assert.match(strings(panel()),/检查更新失败.*MiaAI-Lab/);
+    assert.doesNotMatch(strings(panel()),/Untrusted/);
+  }
+  assert.ok(api.calls.every(row => ['/status','/recipe-studio'].includes(row.path)));
+});
+
+test('upstream projects: author claims link only to positive issue numbers and do not imply deployment endorsement', async t => {
+  const {action,panel,indexed} = await curatedWorkspace(t);
+  Object.assign(indexed, {source:'author', maintainer:indexed.upstream.author, claim:314});
+  assert.equal(await action('curated'),true);
+  const claim = () => unique(panel(),'href','https://github.com/Yuanhang2024/dsh-localinfer-recipes/issues/314');
+  assert.match(strings(claim()),/认领记录 #314/);
+  assert.match(strings(panel()),/上游作者维护.*仅供参考.*不代表作者认可部署方案/);
+  assert.equal(claim().props.rel,'noopener noreferrer');
+  for (const value of [0, -1, 1.2, '314/../../new', Number.MAX_SAFE_INTEGER + 1]) {
+    indexed.claim = value;
+    assert.equal(await action('curated-refresh'),false);
+    assert.ok(claim());
+  }
+  indexed.claim=99; indexed.maintainer='someone-else';
+  assert.equal(await action('curated-refresh'),false);
+  assert.ok(claim());
+});
+
+test('upstream projects: old reads neither survive page and token changes nor overwrite a newer result after abort', async t => {
+  const {api, controller, panel, view, action, calls, by, curated} = await curatedWorkspace(t);
+  const read = api.handlers.get('/recipe-studio');
+  let finish;
+  const pending = () => {
+    api.handlers.set('/recipe-studio',()=>new Promise(resolve => { finish = () => resolve(reply({curated:{...curated,entries:[]}})); }));
+    const request = action('curated');
+    const signal = api.calls.at(-1).signal;
+    api.handlers.set('/recipe-studio',read);
+    return {request,signal};
+  };
+  const first = pending();
+  tab(view,'li-recipe-installed'); tab(view,'li-recipe-market');
+  assert.equal(first.signal.aborted,true);
+  assert.equal(await action('curated'),true);
+  finish(); assert.equal(await first.request,false);
+  assert.match(strings(panel()),/Ripple 65B/);
+  action('curated-back');
+  const second = pending();
+  api.data.recipeStudio.token='token-2'; await controller.refresh(true);
+  api.data.recipeStudio.token='token-1'; await controller.refresh(true);
+  finish(); assert.equal(await second.request,false);
+  assert.equal(second.signal.aborted,true);
+  assert.match(strings(panel()),/目录已变化/);
+  assert.doesNotMatch(strings(panel()),/Ripple 65B|暂无收录项目/);
+  assert.equal(await action('curated-read'),true);
+  const obsolete = by('action','curated-refresh').props.onClick;
+  api.data.studioLive.features.curatedCatalog=false; await controller.refresh(true);
+  assert.doesNotMatch(strings(panel()),/上游收录|Ripple 65B/);
+  assert.equal(await obsolete(),false);
+  api.data.studioLive.features.curatedCatalog=true; await controller.refresh(true);
+  const unmount = controller.watchStudio(), duringUnmount = pending();
+  unmount(); finish();
+  assert.equal(duringUnmount.signal.aborted,true); assert.equal(await duringUnmount.request,false);
+  const last = pending();
+  controller.navigate('hardware'); finish();
+  assert.equal(last.signal.aborted,true); assert.equal(await last.request,false);
+  assert.equal(controller.getSnapshot().curated,null);
+  assert.ok(calls().every(row => row.action === 'curated'));
+});
+
+test('upstream projects: operator auth loss clears targets and allows only back or a local reread', async t => {
+  const {api,controller,panel,action,calls,target} = await curatedWorkspace(t);
+  const read = api.handlers.get('/recipe-studio');
+  assert.equal(await action('curated'),true);
+  for (const [status,code] of [[409,'OPERATOR_AUTH'],[401,'OTHER'],[403,'OTHER']]) {
+    const open = target().props.onClick;
+    api.handlers.set('/recipe-studio',()=>reply({error:{code}},status));
+    assert.equal(await action('curated-refresh'),false);
+    assert.match(strings(panel()),/返回配方市场.*重新读取.*请恢复本机操作会话/);
+    assert.doesNotMatch(strings(panel()),/联网检查更新|查看部署|MiaAI-Lab/);
+    assert.equal(open(),false);
+    assert.equal(await controller.readCurated(controller.getSnapshot(),true),false);
+    api.handlers.set('/recipe-studio',read);
+    assert.equal(await action('curated-read'),true);
+    assert.equal(calls().at(-1).action,'curated');
+  }
+  assert.equal(action('curated-back'),true);
+});
+
+test('upstream projects: storage failure while updating revokes prior links and refresh until a local reread', async t => {
+  const {api, controller, panel, action, calls, by, target} = await curatedWorkspace(t);
+  const read = api.handlers.get('/recipe-studio');
+  assert.equal(await action('curated'),true);
+  const open = target().props.onClick, check = by('action','curated-refresh').props.onClick;
+  api.handlers.set('/recipe-studio',()=>reply({error:{code:'CURATED_STORAGE'}},409));
+  assert.equal(await check(),false);
+  assert.match(strings(panel()),/重新读取.*目录可能已变化.*MiaAI-Lab/);
+  assert.doesNotMatch(strings(panel()),/联网检查更新|查看部署/);
+  assert.equal(open(),false);
+  assert.equal(await check(),false);
+  assert.equal(await controller.readCurated(controller.getSnapshot(),true),false);
+  api.handlers.set('/recipe-studio',read);
+  assert.equal(await action('curated-read'),true);
+  assert.ok(target()); assert.ok(by('action','curated-refresh'));
+  assert.equal(open(),false);
+  assert.deepEqual(calls().map(row=>row.action),['curated','curated-refresh','curated']);
+});
+
+test('upstream projects: cache damage and changed bindings revoke navigation, retry reads the local snapshot only', async t => {
+  const {api, controller, panel, action, calls, curated, target} = await curatedWorkspace(t);
+  const read = api.handlers.get('/recipe-studio');
+  api.handlers.set('/recipe-studio',()=>reply({error:{code:'CURATED_DISABLED'}},409));
+  assert.equal(await action('curated'),false);
+  assert.match(strings(panel()),/无法读取上游收录/);
+  api.handlers.set('/recipe-studio', read);
+  curated.warning='CURATED_CACHE';
+  assert.equal(await action('curated-read'),true);
+  assert.match(strings(panel()),/仅可查阅上次校验通过的本地目录.*MiaAI-Lab/);
+  assert.doesNotMatch(strings(panel()),/联网检查更新|查看部署|已有内置模板/);
+  assert.equal(await controller.readCurated(controller.getSnapshot(),true),false);
+  delete curated.warning;
+  assert.equal(await action('curated-read'),true);
+  const opened = target().props.onClick;
+  api.data.recipes.deployments[0].targets=[];
+  await controller.refresh(true);
+  assert.equal(opened(),false);
+  assert.match(strings(panel()),/目录已变化/);
+  assert.equal(await action('curated-read'),true);
+  assert.doesNotMatch(strings(panel()),/查看部署/);
+  assert.ok(calls().every(row => row.action === 'curated'));
+});
+
+test('upstream projects: compact status keeps the directory separate and a stale host error reloads the lazy token', async t => {
+  const {api,controller,studio,view,reads} = await lazyCatalog(t);
+  api.data.studioLive.features = {curatedCatalog:true};
+  await controller.refresh(true);
+  const button = name => unique(view(),'data-recipe-action',name);
+  const catalog = {formatVersion:3, origin:'bundled', entries:[]};
+  api.handlers.set('/recipe-studio', body => {
+    if (body.action === 'detail') return reply({studio});
+    if (body.action === 'curated-refresh') {
+      api.data.recipeStudio.token=studio.token='token-2';
+      return reply({error:{code:'RECIPE_STALE'}},409);
+    }
+    return reply({curated:catalog});
+  });
+  tab(view,'li-recipe-market');
+  await flush();
+  assert.deepEqual(reads('/recipe-studio').map(row=>row.body),[{action:'detail',token:'token-1'}]);
+  assert.equal(await button('curated').props.onClick(),true);
+  const detail = controller.getSnapshot().data.recipeStudio;
+  assert.equal(detail.curated,undefined);
+  await controller.refresh(true);
+  assert.equal(controller.getSnapshot().data.recipeStudio,detail);
+  assert.equal(await button('curated-refresh').props.onClick(),false);
+  assert.equal(controller.getSnapshot().curated.catalog,undefined);
+  assert.match(strings(view()),/正在读取权重与配方/);
+  await flush();
+  assert.match(strings(view()),/目录已变化/);
+  assert.equal(await button('curated-read').props.onClick(),true);
+  assert.deepEqual(reads('/recipe-studio').map(row => [row.body.action,row.body.token]),
+    [['detail','token-1'],['curated','token-1'],['curated-refresh','token-1'],['detail','token-2'],['curated','token-2']]);
+  api.data.recipeStudio.enabled=false;
+  await controller.refresh(true);
+  assert.equal(controller.getSnapshot().curated,null);
+  assert.doesNotMatch(strings(view()),/上游收录|配方市场/);
 });
 
 test('recipe studio: reusable files and exact manifest appear before one confirmed market download', async t => {

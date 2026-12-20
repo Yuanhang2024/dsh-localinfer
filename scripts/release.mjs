@@ -7,11 +7,14 @@ import { fileURLToPath } from 'node:url'
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 const packageFiles = ['CONTRIBUTING.md', 'PROVENANCE.md', 'README.md', 'README.zh-CN.md', 'cordis.patch.yml', 'package.json',
-  ...['studio','deploy','maintain','recipes'].flatMap(part => ['icon.svg','locale/zh.json','locale/en.json'].map(file => `components/${part}/${file}`)),
+  'components/studio/icon.svg', 'locale/en.json', 'locale/zh.json', 'docs/DETAIL.md', 'docs/DETAIL.zh.md', 'docs/preview.svg',
+  ...['deploy','maintain','recipes'].flatMap(part => ['icon.svg','locale/zh.json','locale/en.json'].map(file => `components/${part}/${file}`)),
   'recipes/catalog.json',
   'skills/localinfer-deploy/SKILL.md', 'skills/localinfer-maintain/SKILL.md']
 const licenseFiles = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE', 'LICENCE.md', 'COPYING', 'NOTICE', 'NOTICE.md']
-const sourceFiles = ['.gitignore', '.github/workflows/ci.yml']
+// GitHub's gallery belongs in the source export, not in the installed plugin.
+const sourceFiles = ['.gitignore', '.github/workflows/ci.yml',
+  ...['library', 'parameters', 'import', 'topology'].map(name => `docs/screenshots/${name}.png`)]
 
 function regularFile(path, directory = root) {
   const file = join(directory, path)
@@ -92,6 +95,18 @@ function checkPackage({ directory = root, packDestination, env = process.env } =
   return pkg
 }
 
+// The offline archive has its own small detail illustration. Link to the gallery
+// instead of leaving broken relative images or loading remote images on open.
+function packagedReadme(path, source) {
+  const link = path === 'README.zh-CN.md'
+    ? '[在 GitHub 查看界面截图](https://github.com/Yuanhang2024/dsh-localinfer/blob/main/README.zh-CN.md#界面截图)'
+    : '[View screenshots on GitHub](https://github.com/Yuanhang2024/dsh-localinfer#screenshots)'
+  const text = readFileSync(source, 'utf8')
+  const result = text.replace(/^## (?:Screenshots|界面截图)\r?\n[\s\S]*?(?=^## )/m, `${link}\n\n`)
+  if (text === result || result.includes('docs/screenshots/')) throw new Error(`Check the screenshot gallery in ${path}.`)
+  return result
+}
+
 function packRelease(destination) {
   if (!destination) throw new Error('Provide an existing directory for the release archive.')
   const output = realpathSync(resolve(destination))
@@ -108,7 +123,9 @@ function packRelease(destination) {
       const source = regularFile(path)
       const staged = join(directory, path)
       mkdirSync(dirname(staged), { recursive: true })
-      copyFileSync(source, staged, constants.COPYFILE_EXCL)
+      if (path === 'README.md' || path === 'README.zh-CN.md') {
+        writeFileSync(staged, packagedReadme(path, source), { flag: 'wx' })
+      } else copyFileSync(source, staged, constants.COPYFILE_EXCL)
       chmodSync(staged, 0o644)
     }
     const inherited = new Set(['path', 'systemroot', 'windir', 'comspec', 'pathext'])

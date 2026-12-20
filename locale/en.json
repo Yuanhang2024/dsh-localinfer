@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "LocalInfer · Local inference",
+    "description": "Open LocalInfer in the sidebar to manage models, engines and deployments. The top switch controls the whole pack. Turn it on to manage Local inference, Recipes and both skills under Components. Turning off the pack or Local inference stops managed local models and applies each deployment’s exit policy.",
+    "detail": "docs/DETAIL.md"
+  }
+}

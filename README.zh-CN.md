@@ -1,12 +1,28 @@
 # dsh-localinfer · LocalInfer
 
-[English](README.md) · [RC2 预发布版](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2) · [配方市场](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/README.zh-CN.md) · [投稿指南](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md)
+[English](README.md) · [安装](#安装和首次使用) · [启停插件](#启停插件与组件) · [配方市场](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/README.zh-CN.md) · [投稿指南](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md)
 
 DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninfer、llama.cpp、Basalt、SGLang、vLLM 和单机 TensorFold。TensorFold 双机方案通过部署控制器管理镜像、模型与集群端点。LocalInfer 界面提供英语和简体中文。
 
-## 一个插件包，四个独立开关
+## 界面截图
 
-在 **DSH → 插件 → LocalInfer** 中分别启用或停用四个组件。新安装默认全部开启。只用控制台时可关闭两个 Skill；内置配方不依赖它们或在线大模型。停用主程序会触发[退出策略](#退出时释放显存)。仍启用的 Skill 可以给出手动建议，但没有管理工具。
+以下为早期版本在 DSH 中的实拍，已裁切并隐去主机标识。点击可放大；当前版本的布局、参数和读数可能不同。
+
+| 模型库与资源预算 | 引擎参数与上下文 |
+| :---: | :---: |
+| [![深色模型库：实际内存、模型预算和按后端筛选的模型卡](docs/screenshots/library.png)](docs/screenshots/library.png) | [![搜索引擎参数并调整上下文容量、KV 和 RoPE 选项](docs/screenshots/parameters.png)](docs/screenshots/parameters.png) |
+| **导入本机模型** | **双机部署与链路** |
+| [![浅色导入页：选择 SGLang 运行时、设备与启动参数](docs/screenshots/import.png)](docs/screenshots/import.png) | [![双机拓扑：分别查看两台 Spark 的可用内存、存储和链路速率](docs/screenshots/topology.png)](docs/screenshots/topology.png) |
+
+## 启停插件与组件
+
+1. **整包启停**：打开 DSH 侧栏 **插件 → 已安装**，使用 LocalInfer 卡片或详情页顶部的开关。无需卸载插件。
+2. **单独启停**：保持整包开启，点开 **LocalInfer · 本地推理**，向下找到 **包含的组件**。如果看不到分项开关，请确认进入的是「插件」而非「插件市场」，且整包已开启。0.7.x 只有主程序和两个 Skill，没有配方组件。
+3. **只用图形界面**：保留「本地推理」，关闭两个 Skill 即可。配方可独立开关，无需在线大模型。仅停用主程序时，仍启用的 Skill 可提供手动建议，但交接工具不可用。
+
+如果 DSH 提示页面同步失败，请点 **重试本页面同步**。宿主可能已经执行了操作，先在「插件」里核对状态，不要反复拨动开关。
+
+> 关闭整包或「本地推理」会停止由插件启动的本机托管模型，并触发各部署的[退出策略](#退出时释放显存)。关闭面板不等于停用插件。只想停一个模型时，请在模型库中操作。
 
 | 组件 | 用法 |
 | --- | --- |
@@ -55,6 +71,14 @@ https://raw.githubusercontent.com/Yuanhang2024/dsh-localinfer-recipes/main/index
 - 在 **权重管理 → 已有实例 → 导出配方** 选择已保存的参数或具名预设。生成的是新草稿，只投影协议允许的数字，不含原名称、路径、密钥、GPU ID 或整条命令。分享前自行审阅。投稿时从 `recipes` 数组取出一个对象，设置公开 ID 与版本后提交目录仓库审核；插件不代为发布。
 - 同时开启主程序和配方组件时，支持工具的宿主可以提供 `localinfer_recipes`，仅列出缓存条目或导出上述草稿，不下载、不启停、不更改来源。关闭配方后仍能管理权重、编辑和运行已登记的实例。
 
+### 上游收录（0.9.0-rc.3 候选版）
+
+在 **模型库 → 配方市场 → 上游收录** 可离线查看 MiaAI-Lab 与 JRB AI 的项目、Git 提交、硬件要求、许可与声明。**这不是作者投稿或推荐，也不是实机推理验证。** 这些记录不混入 v2 部署配方，不必把 v3 索引粘贴到「离线导入」。只有打开本页才会读取详情；`localinfer_recipes` 的 `curated` 操作仅返回至多 32 条本地摘要，不联网。
+
+- Mia 的 DeepSeek V4.1 Flash 1214 双机版仅在项目、版本、TensorFold、EXL3 权重及 TP2 拓扑均与内置模板和已登记方案匹配时，才提供查看方案的入口。单机项目（含 JRB Ripple-65B）目前只作索引。上游数据不能写入参数、提交任务或启动模型。
+- 手动检查更新只读取市场仓库的固定公开 `index-v3.json`，不是检查或执行每个作者的代码。目录尚未发布、离线或校验失败时仍可使用本地快照。缓存异常时暂停刷新和模板跳转。来源被撤下后，在获取新目录时隐藏；已有部署、文件和参数不随之删除。
+- 作者认领、纠错或请求撤下请使用[市场 Issues](https://github.com/Yuanhang2024/dsh-localinfer-recipes/issues)，附上条目 ID 和公开证据，不发送私有资料。认领由维护者人工核验。
+
 ### 原有构建与双机模板
 
 配方清单随插件离线分发，不必另装、克隆仓库或调用 AI。关闭组件只移除配方入口，不删除已填入的草稿、任务、预设或部署，也不改变主程序的手动构建、启动和退出保护。
@@ -66,7 +90,7 @@ https://raw.githubusercontent.com/Yuanhang2024/dsh-localinfer-recipes/main/index
 
 ## 安装和首次使用
 
-> [0.9.0-rc.2 预发布版](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2)含配方市场。0.7.1 **稳定版不含配方组件**。
+> **主分支：0.9.0-rc.3**，含上游收录。在源码根目录使用 Node.js 24 和 npm 运行 `npm run --silent pack:release -- .`，核对输出的文件名和 SHA-256，在 **插件 → 添加插件** 中填写生成的 `.tgz` 绝对路径。不要安装源码或市场 ZIP。[RC2 预发布版](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2)有 v2 配方市场，没有上游收录。0.7.1 稳定版不含配方组件。
 
 从旧版本升级时，请先手动停止需要回收的旧实例。新版不会自动接管已经在运行的服务。
 

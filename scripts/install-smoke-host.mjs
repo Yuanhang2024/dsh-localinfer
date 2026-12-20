@@ -621,6 +621,23 @@ async function smoke() {
     await compactDetail(initial.recipeStudio)
     const recipeTool = ctx.get('tools').get('localinfer_recipes')
     assert.equal(JSON.parse(await recipeTool.execute({}, {signal:requestSignal()})).total,3)
+    assert.equal(initial.studioLive.features.curatedCatalog,true)
+    assert(!JSON.stringify(initial).includes('jrb-ai/ripple-65b-single-spark'))
+    const openDirectory = {action:'curated',token:initial.recipeStudio.token}
+    const refresh = {...openDirectory,action:'curated-refresh'}
+    for (const body of [openDirectory, refresh]) {
+      assert.equal((await request('POST','/recipe-studio',body,{cookie:undefined,expectedStatus:401})).error.code,'OPERATOR_AUTH')
+    }
+    const {curated} = await request('POST','/recipe-studio',openDirectory)
+    assert.equal(curated.origin,'bundled')
+    assert.equal(curated.formatVersion,3)
+    assert(curated.entries.some(entry=>entry.templateId === initial.recipes.deployments[0].id))
+    assert(curated.entries.some(entry=>entry.source === 'indexed' && entry.upstream.repo === 'jrb-ai/ripple-65b-single-spark'))
+    assert(curated.entries.every(entry=>!entry.targets.length))
+    const offline = JSON.parse(await recipeTool.execute({action:'curated'}, {signal:requestSignal()}))
+    assert.equal(offline.total,curated.entries.length)
+    assert.deepEqual(offline.entries.map(row=>row.id),curated.entries.slice(0,32).map(row=>row.id))
+    await assert.rejects(recipeTool.execute({action:'curated-refresh'}, {signal:requestSignal()}))
     const {key,sourceId,...recipe} = initial.recipeStudio.recipes[0]
     const subscribe = {action:'import', label:'Smoke', token:initial.recipeStudio.token, catalog:{formatVersion:2,recipes:[recipe]}}
     assert.equal((await request('POST','/recipe-studio',subscribe,{cookie:undefined,expectedStatus:401})).error.code,'OPERATOR_AUTH')
@@ -640,7 +657,15 @@ async function smoke() {
       if (disabled) {
         const body = {...subscribe,token:snapshot.recipeStudio.token}
         assert.equal((await request('POST','/recipe-studio',body,{expectedStatus:409})).error.code,'RECIPES_UNAVAILABLE')
+        for (const query of [openDirectory, refresh]) {
+          const blocked = {...query,token:snapshot.recipeStudio.token}
+          assert.equal((await request('POST','/recipe-studio',blocked,{expectedStatus:409})).error.code,'RECIPES_UNAVAILABLE')
+        }
+        await assert.rejects(recipeTool.execute({action:'curated'}, {signal:requestSignal()}))
         await assert.rejects(recipeTool.execute({}, {signal:requestSignal()}))
+      } else {
+        const body = {...openDirectory,token:snapshot.recipeStudio.token}
+        assert.deepEqual((await request('POST','/recipe-studio',body)).curated,curated)
       }
       assert.equal(snapshot.studioLive.instance, initial.studioLive.instance)
       assert(snapshot.studioLive.versions.catalog > initial.studioLive.versions.catalog)

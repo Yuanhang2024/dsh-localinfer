@@ -1779,6 +1779,11 @@
 .li-recipe-name, .li-recipe-origin { gap: 2px; }
 .li-recipe-origin code { display: block; }
 .li-recipe-list > div { padding-block: 8px; border-block-end: 1px solid var(--dsw-alias-border-l1); }
+.li-curated > [role="status"]:empty { display: none; }
+.li-curated a { color: var(--dsw-alias-brand-primary); text-decoration: underline; text-underline-offset: 2px; }
+.li-curated a:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.li-curated-projects > article { padding-block: 10px; border-block-start: 1px solid var(--dsw-alias-border-l1); }
+.li-curated-projects summary { font-size: 12px; }
 .li-recipe-layout { display: grid; grid-template-columns: minmax(184px,31%) minmax(0,1fr); align-items: start; gap: 10px; }
 .li-recipe-rail { display: grid; gap: 3px; max-height: clamp(280px,60vh,620px); overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
 .li-recipe-rail > button {
