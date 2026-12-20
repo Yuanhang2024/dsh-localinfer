@@ -100,8 +100,13 @@ async function host() {
   }
   await Promise.all([manager.close(), manager.close()])
   assert.equal(state.child, null)
-  assert(!alive(engine.guard) && !alive(child.pid))
+  assert(!alive(child.pid))
+  assert(child.stdio[4].closed, 'the guard control channel must close before shutdown returns')
   assert(existsSync(mark('worker-term')))
+  // Linux can report an exiting task as running in /proc briefly after its
+  // last fd closes. Require both descendants to disappear while this host
+  // is still alive, so crash cleanup cannot make a broken close() pass.
+  await until(() => !alive(engine.guard) && !alive(worker))
 }
 
 if (role === 'worker') {
