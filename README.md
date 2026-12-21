@@ -1,6 +1,6 @@
 # dsh-localinfer · LocalInfer
 
-[简体中文](README.zh-CN.md) · [Install](#quickstart) · [Enable or disable](#enable-or-disable-localinfer) · [Recipe Market](https://github.com/Yuanhang2024/dsh-localinfer-recipes) · [Submit a recipe](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md#english)
+[简体中文](README.zh-CN.md) · [Download v0.9.0](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0) · [Install](#quickstart) · [Enable or disable](#enable-or-disable-localinfer) · [Recipe Market](https://github.com/Yuanhang2024/dsh-localinfer-recipes) · [Submit a recipe](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md#english)
 
 LocalInfer is a native DSH plugin for managing inference models and deployments. It can host Radiance, Avalon, Ninfer, llama.cpp, Basalt, SGLang, vLLM, and single-node TensorFold locally. A separate deployment controller manages images, models, and cluster endpoints for two-node TensorFold deployments. The LocalInfer panel is available in English and Simplified Chinese.
 
@@ -59,24 +59,24 @@ Manual trials on one instance with different active named presets can be compare
 
 ### Sources, updates and sharing
 
-The market client is included in RC2. Do not install the directory ZIP as a plugin. Open **Model library → Recipe market → Manage sources** and add this GitHub Raw URL:
+The optional Recipes component is included in LocalInfer 0.9.0. Do not install the market ZIP as a plugin. Open **Model library → Recipe market → Manage sources** and add this GitHub Raw URL:
 
 ```text
 https://raw.githubusercontent.com/Yuanhang2024/dsh-localinfer-recipes/main/index.json
 ```
 
-- Browsing uses the local cache. The three bundled v2 recipes cover generic GGUF, generic Basalt and a pinned Qwen example. For offline import, paste the entire [catalog](https://github.com/Yuanhang2024/dsh-localinfer-recipes/releases/download/v1.0.0/index.json), not a single recipe. No credentials, queries or redirects. Matching does not upload inventory. GitHub is contacted for the catalog only on explicit add or refresh. Failed refreshes preserve the cache.
+- Browsing uses the local cache. The three bundled v2 recipes cover generic GGUF, generic Basalt and a pinned Qwen example. For offline import, paste the entire [v2 catalog](https://github.com/Yuanhang2024/dsh-localinfer-recipes/releases/download/v1.1.0/index.json), not a single recipe. No credentials, queries or redirects. Matching does not upload inventory. GitHub is contacted for the catalog only on explicit add or refresh. Failed refreshes preserve the cache.
 - Review the source yourself. Reusing an offline label replaces its whole catalog after confirmation. Different origins never cross-update. Recorded downgrades and changes under the same version are rejected. Catalogs cannot supply commands or environment variables. Source labels and version checks are not signatures or author verification.
 - Use **Installed** to preview compatible updates from the same source, recipe and preset. Compare old defaults, local changes and new settings. Unsafe migrations require manual review. A confirmed upgrade creates a separate instance. It preserves the original instance, presets and files. Opening the previous instance does not switch running services, redirect API traffic or restore deleted files.
 - Under **Weights → Existing instances → Export recipe**, select saved settings or a named preset. Review the resulting draft before sharing. Only allowed numerical settings are projected, not original names, paths, keys, GPU IDs or commands. For a contribution, extract one object from `recipes`, assign a public ID and version, and submit it for directory review. The plugin does not publish.
 - With Studio and Recipes enabled on a tool-capable host, `localinfer_recipes` lists cached entries or exports a draft. It cannot download, run or change sources. Disabling Recipes leaves weight management, existing instances and manual editing available.
 
-### Upstream projects (0.9.0-rc.3 candidate)
+### Upstream projects
 
 Open **Model library → Recipe market → Upstream projects** to browse projects by MiaAI-Lab and JRB AI offline. Check pinned commits, hardware, licenses and notices. **Listing is not a submission or endorsement by the original author, nor proof of inference.** These records are separate from deployable v2 recipes. Do not paste v3 into v2 offline import. Details load on demand. The `curated` action of `localinfer_recipes` reads up to 32 local summaries without contacting the network.
 
 - The two-node Mia DeepSeek V4.1 Flash 1214 entry links to an existing deployment only if the project, version, TensorFold and EXL3 revisions and TP2 topology match an installed template and registered deployment. Single-node projects (including JRB Ripple-65B) are references only. Directory data cannot change settings, queue jobs or launch models.
-- Explicit refresh reads only the market's fixed public `index-v3.json`, not the authors' code. An unpublished, unreachable or rejected update leaves the local view available. Cache warnings disable refresh and template navigation. A withdrawal hides the entry on the next successful update; it does not delete existing models, deployments or settings.
+- Explicit refresh reads only the market's fixed public `index-v3.json`, not the authors' code. Offline or rejected updates leave the local view available. Cache warnings disable refresh and template navigation. A withdrawal hides the entry on the next successful update; it does not delete existing models, deployments or settings.
 - For corrections, withdrawals or ownership claims use [market Issues](https://github.com/Yuanhang2024/dsh-localinfer-recipes/issues) with an entry ID and public evidence only. Claims require maintainer review.
 
 ### Bundled build and tuning templates
@@ -90,49 +90,41 @@ Templates do not include weights, images, controllers or toolchains. They do not
 
 ## Quickstart
 
-> **Main branch: 0.9.0-rc.3** includes Upstream projects. With Node.js 24 and npm, run `npm run --silent pack:release -- .` from the repository root. Check the reported filename and SHA-256, then enter the absolute path of the generated `.tgz` under **Plugins → Add plugin**. Don't install the source or market ZIP. [RC2](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2) includes the v2 market but not Upstream projects. Stable 0.7.1 does not include Recipes.
+**Stable v0.9.0** includes the optional recipe market and upstream directory. Download the [plugin archive](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0/dsh-localinfer-0.9.0.tgz), verify it against [SHA256SUMS](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0/SHA256SUMS), then enter the absolute path of the `.tgz` under **Plugins → Add plugin**. Do not install the source or market ZIP.
 
 Before upgrading, manually stop any older instances you want to shut down. The new version does not take ownership of services already running.
 
-### Install the pre-release with bundled recipes
-
-Download the [RC2 plugin archive](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0-rc.2/dsh-localinfer-0.9.0-rc.2.tgz), verify it against [SHA256SUMS](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0-rc.2/SHA256SUMS) and enter its absolute path under **Plugins → Add plugin**. Alternatively, fully quit Desktop and use the Desktop CLI:
-
-```sh
-dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.9.0-rc.2.tgz"
-```
-
-### Install the stable GitHub release (without bundled recipes)
+### Install from GitHub with the CLI
 
 For **DSH Desktop**, open the app once to create its profile. Enable the Desktop command through **Manage dsh Command…** if needed, fully quit Desktop, and use that installation's `dsh` in a new terminal. [Desktop CLI guide](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#bundled-command-runtime)
 
 ```sh
-dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.7.1/dsh-localinfer-0.7.1.tgz
+dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0/dsh-localinfer-0.9.0.tgz
 ```
 
 For **DSH Web**, use the npm CLI with your Web profile and make sure `pnpm` is on `PATH`.
 
 ```sh
-dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.7.1/dsh-localinfer-0.7.1.tgz
+dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0/dsh-localinfer-0.9.0.tgz
 ```
 
 Reopen the profile and select **LocalInfer**. The panel follows the DSH interface language. Chinese locales display Simplified Chinese. Other locales display English.
 
 ### Install a downloaded tarball
 
-Linux, macOS, and Windows use the same plugin archive. Download the `.tgz` and `SHA256SUMS` from the [GitHub release](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.7.1), not a source archive. If the direct link times out, use the GitHub CLI to fetch both files through the API. Verify the SHA-256 checksum before installing.
+Linux, macOS, and Windows use the same plugin archive. If the direct link times out, use the GitHub CLI to fetch the archive and checksums. Verify the SHA-256 checksum before installing.
 
 ```sh
-gh release download v0.7.1 --repo Yuanhang2024/dsh-localinfer --pattern dsh-localinfer-0.7.1.tgz --pattern SHA256SUMS
+gh release download v0.9.0 --repo Yuanhang2024/dsh-localinfer --pattern dsh-localinfer-0.9.0.tgz --pattern SHA256SUMS
 ```
 
 If the Desktop command launcher is unavailable, open **Plugins → Add plugin** and enter the archive's absolute path as the source. With a working `dsh` command, you can install the downloaded archive from the terminal.
 
 ```sh
-dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.7.1.tgz"
+dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.9.0.tgz"
 ```
 
-To package the current source, run `npm run --silent pack:release -- .` in the LocalInfer checkout. It prints the archive name and SHA-256 digest.
+To package the current source, use Node.js 24 and npm to run `npm run --silent pack:release -- .` in the LocalInfer checkout. It prints the archive name and SHA-256 digest.
 
 ### First use
 

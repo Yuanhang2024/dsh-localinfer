@@ -1,6 +1,6 @@
 {
   "name": "dsh-localinfer",
-  "version": "0.9.0-rc.3",
+  "version": "0.9.0",
   "private": true,
   "license": "MIT",
   "repository": {

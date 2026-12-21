@@ -1,6 +1,6 @@
 # dsh-localinfer · LocalInfer
 
-[English](README.md) · [安装](#安装和首次使用) · [启停插件](#启停插件与组件) · [配方市场](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/README.zh-CN.md) · [投稿指南](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md)
+[English](README.md) · [下载 v0.9.0](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0) · [安装](#安装和首次使用) · [启停插件](#启停插件与组件) · [配方市场](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/README.zh-CN.md) · [投稿指南](https://github.com/Yuanhang2024/dsh-localinfer-recipes/blob/main/CONTRIBUTING.md)
 
 DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninfer、llama.cpp、Basalt、SGLang、vLLM 和单机 TensorFold。TensorFold 双机方案通过部署控制器管理镜像、模型与集群端点。LocalInfer 界面提供英语和简体中文。
 
@@ -59,24 +59,24 @@ DSH 原生模型与部署管理插件。本机可托管 Radiance、Avalon、Ninf
 
 ### 市场来源、更新与分享
 
-RC2 已包含市场客户端，不需要另装市场 ZIP。进入 **模型库 → 配方市场 → 管理来源 → 添加 GitHub 来源**，粘贴以下地址，点击「添加并获取目录」：
+LocalInfer 0.9.0 随包提供可选的「配方与市场」组件，无需另装市场 ZIP。进入 **模型库 → 配方市场 → 管理来源 → 添加 GitHub 来源**，粘贴以下地址，点击「添加并获取目录」：
 
 ```text
 https://raw.githubusercontent.com/Yuanhang2024/dsh-localinfer-recipes/main/index.json
 ```
 
-- 默认浏览本机缓存。随包的三个 v2 部署配方是通用 GGUF、通用 Basalt 和固定修订的 Qwen 示例。离线使用时，将[目录索引](https://github.com/Yuanhang2024/dsh-localinfer-recipes/releases/download/v1.0.0/index.json)的完整内容粘贴到「离线导入」，不能只粘贴单条配方。不接受凭据、查询参数或重定向。匹配时不上传本机清单。仅添加或刷新 GitHub 来源时联网读取目录；刷新失败保留旧缓存。
+- 默认浏览本机缓存。随包的三个 v2 部署配方是通用 GGUF、通用 Basalt 和固定修订的 Qwen 示例。离线使用时，将 [v2 目录索引](https://github.com/Yuanhang2024/dsh-localinfer-recipes/releases/download/v1.1.0/index.json)的完整内容粘贴到「离线导入」，不能只粘贴单条配方。不接受凭据、查询参数或重定向。匹配时不上传本机清单。仅添加或刷新 GitHub 来源时联网读取目录；刷新失败保留旧缓存。
 - 仅信任已审阅来源。相同离线来源名代表替换整份目录，需确认。不同来源的同名配方互相独立；拒绝已记录的版本降级和同版本改写。目录只允许白名单数据，不接受命令或环境变量。来源名称与版本校验不是数字签名或作者认证。
 - 在 **已安装** 中预览升级。仅关联同来源、同配方和同预设的兼容新版本，比较旧默认值、本机修改和新版参数。不能安全迁移时需人工处理。确认只创建新实例，原实例、原预设和文件保留。**切回旧实例** 仅打开原配置，不自动切换服务、API 流量或还原已删除文件。
 - 在 **权重管理 → 已有实例 → 导出配方** 选择已保存的参数或具名预设。生成的是新草稿，只投影协议允许的数字，不含原名称、路径、密钥、GPU ID 或整条命令。分享前自行审阅。投稿时从 `recipes` 数组取出一个对象，设置公开 ID 与版本后提交目录仓库审核；插件不代为发布。
 - 同时开启主程序和配方组件时，支持工具的宿主可以提供 `localinfer_recipes`，仅列出缓存条目或导出上述草稿，不下载、不启停、不更改来源。关闭配方后仍能管理权重、编辑和运行已登记的实例。
 
-### 上游收录（0.9.0-rc.3 候选版）
+### 上游收录
 
 在 **模型库 → 配方市场 → 上游收录** 可离线查看 MiaAI-Lab 与 JRB AI 的项目、Git 提交、硬件要求、许可与声明。**这不是作者投稿或推荐，也不是实机推理验证。** 这些记录不混入 v2 部署配方，不必把 v3 索引粘贴到「离线导入」。只有打开本页才会读取详情；`localinfer_recipes` 的 `curated` 操作仅返回至多 32 条本地摘要，不联网。
 
 - Mia 的 DeepSeek V4.1 Flash 1214 双机版仅在项目、版本、TensorFold、EXL3 权重及 TP2 拓扑均与内置模板和已登记方案匹配时，才提供查看方案的入口。单机项目（含 JRB Ripple-65B）目前只作索引。上游数据不能写入参数、提交任务或启动模型。
-- 手动检查更新只读取市场仓库的固定公开 `index-v3.json`，不是检查或执行每个作者的代码。目录尚未发布、离线或校验失败时仍可使用本地快照。缓存异常时暂停刷新和模板跳转。来源被撤下后，在获取新目录时隐藏；已有部署、文件和参数不随之删除。
+- 手动检查更新只读取市场仓库的固定公开 `index-v3.json`，不会获取或执行作者的代码。离线或校验失败时仍可使用本地快照。缓存异常时暂停刷新和模板跳转。来源被撤下后，在获取新目录时隐藏；已有部署、文件和参数不随之删除。
 - 作者认领、纠错或请求撤下请使用[市场 Issues](https://github.com/Yuanhang2024/dsh-localinfer-recipes/issues)，附上条目 ID 和公开证据，不发送私有资料。认领由维护者人工核验。
 
 ### 内置构建与调参模板
@@ -90,49 +90,41 @@ https://raw.githubusercontent.com/Yuanhang2024/dsh-localinfer-recipes/main/index
 
 ## 安装和首次使用
 
-> **主分支：0.9.0-rc.3**，含上游收录。在源码根目录使用 Node.js 24 和 npm 运行 `npm run --silent pack:release -- .`，核对输出的文件名和 SHA-256，在 **插件 → 添加插件** 中填写生成的 `.tgz` 绝对路径。不要安装源码或市场 ZIP。[RC2 预发布版](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.9.0-rc.2)有 v2 配方市场，没有上游收录。0.7.1 稳定版不含配方组件。
+**v0.9.0 正式版**含可选的配方市场和上游收录。下载[插件安装包](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0/dsh-localinfer-0.9.0.tgz)，对照 [SHA256SUMS](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0/SHA256SUMS) 核验后，在 **插件 → 添加插件** 中填写 `.tgz` 的绝对路径。不要安装源码或市场 ZIP。
 
 从旧版本升级时，请先手动停止需要回收的旧实例。新版不会自动接管已经在运行的服务。
 
-### 安装含配方市场的预发布版
-
-下载 [RC2 插件安装包](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0-rc.2/dsh-localinfer-0.9.0-rc.2.tgz)，核对 [SHA256SUMS](https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0-rc.2/SHA256SUMS) 后，在 **插件 → 添加插件** 中填写本地归档的绝对路径。桌面版也可以完全退出应用后，用桌面端的 `dsh` 安装：
-
-```sh
-dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.9.0-rc.2.tgz"
-```
-
-### 从 GitHub 安装稳定版（不含内置配方）
+### 用命令行从 GitHub 安装
 
 使用 **DSH 桌面端**时，先打开应用一次以初始化 profile。若终端中还没有桌面端的 `dsh`，在应用菜单的 **Manage dsh Command…（管理 dsh 命令）** 中安装。完全退出桌面端后，在新终端运行命令。[桌面 CLI 文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#bundled-command-runtime)
 
 ```sh
-dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.7.1/dsh-localinfer-0.7.1.tgz
+dsh plugin --profile desktop add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0/dsh-localinfer-0.9.0.tgz
 ```
 
 使用 **DSH Web** 时，用 npm 安装的 DSH CLI 管理 Web profile，并确保终端能找到 `pnpm`。
 
 ```sh
-dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.7.1/dsh-localinfer-0.7.1.tgz
+dsh plugin --profile web add https://github.com/Yuanhang2024/dsh-localinfer/releases/download/v0.9.0/dsh-localinfer-0.9.0.tgz
 ```
 
 重新打开对应的 profile，选择 **LocalInfer**。面板跟随 DSH 界面语言。中文语言环境显示简体中文，其余语言环境显示英文。
 
 ### 安装已下载的发行包
 
-Linux、macOS 和 Windows 共用同一份插件包。请在 [GitHub 发行页](https://github.com/Yuanhang2024/dsh-localinfer/releases/tag/v0.7.1) 下载 `.tgz` 和 `SHA256SUMS`，不要选源码压缩包。若直接下载超时，可用 GitHub CLI 通过 API 获取这两个文件。安装前请核对 SHA-256。
+Linux、macOS 和 Windows 共用同一份插件包。若直接下载超时，可用 GitHub CLI 通过 API 获取安装包和校验文件。安装前请核对 SHA-256。
 
 ```sh
-gh release download v0.7.1 --repo Yuanhang2024/dsh-localinfer --pattern dsh-localinfer-0.7.1.tgz --pattern SHA256SUMS
+gh release download v0.9.0 --repo Yuanhang2024/dsh-localinfer --pattern dsh-localinfer-0.9.0.tgz --pattern SHA256SUMS
 ```
 
 如果桌面端的命令启动器不可用，打开 **插件 → 添加插件**，把归档的绝对路径填为安装来源。已有可用的 `dsh` 命令时，也可以在终端安装下载好的包。
 
 ```sh
-dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.7.1.tgz"
+dsh plugin --profile desktop add "/absolute/path/dsh-localinfer-0.9.0.tgz"
 ```
 
-如需打包当前源码，在项目目录运行 `npm run --silent pack:release -- .`，命令会输出文件名和 SHA‑256。
+如需打包当前源码，在项目目录用 Node.js 24 和 npm 运行 `npm run --silent pack:release -- .`，命令会输出文件名和 SHA‑256。
 
 ### 首次使用
 
